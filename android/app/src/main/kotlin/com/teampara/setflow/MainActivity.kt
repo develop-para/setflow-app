@@ -24,6 +24,10 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler(FirebaseAppUpdateBridge())
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            TrainerCredentialOcrBridge.CHANNEL_NAME,
+        ).setMethodCallHandler(TrainerCredentialOcrBridge(this))
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             WorkoutLockScreenBridge.CHANNEL_NAME,
         ).setMethodCallHandler(WorkoutLockScreenBridge(this))
         MethodChannel(

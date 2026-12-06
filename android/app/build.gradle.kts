@@ -91,6 +91,8 @@ tasks.configureEach {
 }
 
 dependencies {
+    // Bundled Korean OCR works immediately without a model download or cloud upload.
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
     implementation("com.google.firebase:firebase-appdistribution-api:16.0.0-beta20")

@@ -123,6 +123,8 @@ jobs:
           node tool/test_consultation_chat.mjs
           node test/gym_directory_requests_security.mjs
           node --experimental-strip-types tool/test_push_message.mjs
+          node --experimental-strip-types tool/test_trainer_credential.mjs
+          node tool/test_trainer_credential_sql.mjs
 
       - name: Gym directory import checks
         run: python3 tool/test_import_gym_directory.py

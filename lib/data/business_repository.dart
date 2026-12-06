@@ -2,6 +2,9 @@ import 'dart:typed_data';
 
 import '../domain/exercise_display_name.dart';
 import '../models.dart';
+import 'trainer_credential.dart';
+
+export 'trainer_credential.dart';
 
 enum BusinessApplicationKind {
   trainer('trainer'),
@@ -1271,6 +1274,10 @@ class BusinessApplication {
     this.reviewerId,
     this.submittedAt,
     this.slaDueAt,
+    this.qualification,
+    this.credentialVerification,
+    this.credentialNumber,
+    this.documents = const [],
   });
 
   final String id;
@@ -1284,6 +1291,22 @@ class BusinessApplication {
   final String? reviewerId;
   final DateTime? submittedAt;
   final DateTime? slaDueAt;
+  final TrainerQualification? qualification;
+  final TrainerCredentialVerification? credentialVerification;
+  final String? credentialNumber;
+  final List<BusinessApplicationDocument> documents;
+}
+
+class BusinessApplicationDocument {
+  const BusinessApplicationDocument({
+    required this.id,
+    required this.type,
+    required this.imageUrl,
+  });
+
+  final String id;
+  final TrainerApplicationDocumentType type;
+  final String? imageUrl;
 }
 
 class OwnedCoachingRoutine {
@@ -1501,6 +1524,8 @@ class TrainerApplicationInput {
     required this.displayName,
     required this.credentialNumber,
     required this.documents,
+    this.qualification,
+    this.credentialVerificationId,
     this.keyword,
     this.intro,
     this.profileImageUrl,
@@ -1511,6 +1536,8 @@ class TrainerApplicationInput {
   final String displayName;
   final String credentialNumber;
   final List<TrainerApplicationDocumentInput> documents;
+  final TrainerQualification? qualification;
+  final String? credentialVerificationId;
   final String? keyword;
   final String? intro;
   final String? profileImageUrl;
@@ -1815,6 +1842,12 @@ class ShareOwnedRoutineInput {
 }
 
 abstract interface class BusinessRepository {
+  Future<TrainerCredentialVerification> verifyTrainerCredential({
+    required String holderName,
+    required String credentialNumber,
+    required TrainerQualification qualification,
+  });
+
   /// The server resolves current grants from the active account and session.
   /// A saved role or an application status is never an authorization source.
   Future<BusinessAccess> loadAccess();

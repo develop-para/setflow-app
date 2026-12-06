@@ -7669,10 +7669,33 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<TrainerCredentialVerification> verifyTrainerCredential({
+    required String holderName,
+    required String credentialNumber,
+    required TrainerQualification qualification,
+  }) async {
+    final repository = businessRepository;
+    if (repository == null) {
+      throw StateError('실데이터 저장소가 연결되지 않았습니다.');
+    }
+    final accountEpoch = _accountEpoch;
+    final result = await repository.verifyTrainerCredential(
+      holderName: holderName,
+      credentialNumber: credentialNumber,
+      qualification: qualification,
+    );
+    if (!_isCurrentAccount(accountEpoch)) {
+      throw StateError('계정이 변경됐어요. 다시 확인해주세요.');
+    }
+    return result;
+  }
+
   Future<BusinessApplication> submitTrainerBusinessApplication({
     required String displayName,
     required String credentialNumber,
     required List<TrainerApplicationDocumentInput> documents,
+    TrainerQualification? qualification,
+    String? credentialVerificationId,
   }) async {
     final repository = businessRepository;
     if (repository == null) {
@@ -7686,6 +7709,8 @@ class AppState extends ChangeNotifier {
             displayName: displayName,
             credentialNumber: credentialNumber,
             documents: documents,
+            qualification: qualification,
+            credentialVerificationId: credentialVerificationId,
           ),
         );
         if (_isCurrentAccount(accountEpoch)) {

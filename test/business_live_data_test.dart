@@ -1770,6 +1770,13 @@ PersonalRoutineRecord _serverPersonalRoutine(String ownerUserId) {
 }
 
 class _FakeBusinessRepository implements BusinessRepository {
+  @override
+  Future<TrainerCredentialVerification> verifyTrainerCredential({
+    required String holderName,
+    required String credentialNumber,
+    required TrainerQualification qualification,
+  }) async => throw UnimplementedError();
+
   _FakeBusinessRepository({
     required this.access,
     this.workspaces = const {},

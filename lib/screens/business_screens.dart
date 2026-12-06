@@ -6821,7 +6821,11 @@ class _AdminReviewPageState extends State<AdminReviewPage> {
                     : '헬스장';
                 final detail =
                     application.kind == BusinessApplicationKind.trainer
-                    ? '트레이너 자격 및 제출 정보 확인'
+                    ? [
+                        application.qualification?.label ?? '제출 자격증',
+                        if (application.credentialNumber != null)
+                          '자격번호 ${application.credentialNumber}',
+                      ].join(' · ')
                     : '사업자번호 ${application.businessNumber ?? '미등록'}';
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -6852,6 +6856,38 @@ class _AdminReviewPageState extends State<AdminReviewPage> {
                         ),
                         const SizedBox(height: SetflowSpacing.xs),
                         Text(detail),
+                        if (application.kind ==
+                            BusinessApplicationKind.trainer) ...[
+                          const SizedBox(height: SetflowSpacing.md),
+                          _buildCredentialEvidence(context, application),
+                          if (application.documents.isNotEmpty) ...[
+                            const SizedBox(height: SetflowSpacing.sm),
+                            Wrap(
+                              spacing: SetflowSpacing.sm,
+                              runSpacing: SetflowSpacing.sm,
+                              children: [
+                                for (final document in application.documents)
+                                  if (document.imageUrl == null)
+                                    Text(
+                                      '${_documentLabel(document.type)} · '
+                                      '사진을 불러오지 못했어요. 새로고침 후 다시 확인해주세요.',
+                                    )
+                                  else
+                                    OutlinedButton.icon(
+                                      key: ValueKey(
+                                        'application-document-${document.id}',
+                                      ),
+                                      onPressed: () =>
+                                          _showApplicationDocument(document),
+                                      icon: const Icon(SetflowIcons.gallery),
+                                      label: Text(
+                                        _documentLabel(document.type),
+                                      ),
+                                    ),
+                              ],
+                            ),
+                          ],
+                        ],
                         if (rejected && application.rejectReason != null) ...[
                           const SizedBox(height: SetflowSpacing.sm),
                           Text(
@@ -6884,7 +6920,11 @@ class _AdminReviewPageState extends State<AdminReviewPage> {
                                       : () => _approveReview(
                                           application.id,
                                           application.applicantName,
-                                          detail,
+                                          application.kind ==
+                                                  BusinessApplicationKind
+                                                      .trainer
+                                              ? '$detail\n${_credentialReviewText(application)}\n사진과 조회 결과를 확인한 뒤 승인해주세요.'
+                                              : detail,
                                         ),
                                   child: Text(saving ? '처리 중' : '승인'),
                                 ),
@@ -6901,6 +6941,101 @@ class _AdminReviewPageState extends State<AdminReviewPage> {
     );
   }
 
+  Widget _buildCredentialEvidence(
+    BuildContext context,
+    BusinessApplication application,
+  ) {
+    final verification = application.credentialVerification;
+    final status = verification?.status;
+    final color = switch (status) {
+      TrainerCredentialStatus.matched => context.setflowColors.success,
+      TrainerCredentialStatus.administrativeAction =>
+        context.setflowColors.error,
+      TrainerCredentialStatus.notFound ||
+      TrainerCredentialStatus.unavailable => context.setflowColors.orange,
+      null => Theme.of(context).colorScheme.onSurfaceVariant,
+    };
+    return Column(
+      key: ValueKey('application-credential-${application.id}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _credentialReviewText(application),
+          style: Theme.of(context).textTheme.titleSmall?.copyWith(color: color),
+        ),
+        if (verification != null) ...[
+          const SizedBox(height: SetflowSpacing.xs),
+          Text(verification.message),
+          for (final detail in verification.details) Text(detail),
+          if (verification.checkedAt != null) ...[
+            const SizedBox(height: SetflowSpacing.xs),
+            Text(
+              '조회 시각 · ${_credentialCheckedAt(verification.checkedAt!)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ],
+        const SizedBox(height: SetflowSpacing.xs),
+        Text(
+          '조회 결과는 심사 참고 자료입니다. 최종 승인은 관리자가 결정합니다.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+
+  String _credentialReviewText(BusinessApplication application) =>
+      switch (application.credentialVerification?.status) {
+        TrainerCredentialStatus.matched => '공단 조회 · 자격 일치',
+        TrainerCredentialStatus.notFound => '공단 조회 · 일치 자료 없음',
+        TrainerCredentialStatus.administrativeAction => '공단 조회 · 행정처분 확인 필요',
+        TrainerCredentialStatus.unavailable => '공단 조회 · 확인 보류',
+        null => '공단 조회 기록 없음 · 서류 확인 필요',
+      };
+
+  String _credentialCheckedAt(DateTime checkedAt) {
+    final local = checkedAt.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}.${two(local.month)}.${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
+  String _documentLabel(TrainerApplicationDocumentType type) => switch (type) {
+    TrainerApplicationDocumentType.identity => '신분증 사진 보기',
+    TrainerApplicationDocumentType.award => '수상 서류 보기',
+    TrainerApplicationDocumentType.nationalCertificate ||
+    TrainerApplicationDocumentType.privateCertificate => '자격증 사진 보기',
+  };
+
+  void _showApplicationDocument(BusinessApplicationDocument document) {
+    final imageUrl = document.imageUrl;
+    if (imageUrl == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: Text(_documentLabel(document.type))),
+          body: SafeArea(
+            child: Padding(
+              padding: SetflowInsets.pageList,
+              child: Center(
+                child: InteractiveViewer(
+                  maxScale: 5,
+                  child: Image.network(
+                    imageUrl,
+                    fit: BoxFit.contain,
+                    semanticLabel: _documentLabel(document.type),
+                    errorBuilder: (context, error, stackTrace) =>
+                        const Text('사진을 불러오지 못했어요. 심사 목록을 새로고침한 뒤 다시 열어주세요.'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _approveReview(
     String reviewId,
     String applicantName,
@@ -6912,6 +7047,7 @@ class _AdminReviewPageState extends State<AdminReviewPage> {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
+          scrollable: true,
           title: const Text('인증을 승인할까요?'),
           content: Text('$applicantName\n$documents\n\n승인 즉시 인증 배지가 발급됩니다.'),
           actions: [

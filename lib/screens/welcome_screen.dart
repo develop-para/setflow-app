@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../data/business_repository.dart';
 import '../services/auth_service.dart';
+import '../services/trainer_credential_reader.dart';
 import '../services/trainer_document_picker.dart';
 import '../theme.dart';
+import '../theme/icons.dart';
 import '../widgets/brand.dart';
 import '../widgets/common.dart';
 import 'email_auth_screen.dart';
@@ -281,10 +283,12 @@ class BusinessSetupScreen extends StatefulWidget {
   const BusinessSetupScreen({
     required this.role,
     this.trainerDocumentPicker,
+    this.trainerCredentialReader,
     super.key,
   });
   final UserRole role;
   final TrainerDocumentPicker? trainerDocumentPicker;
+  final TrainerCredentialReader? trainerCredentialReader;
 
   @override
   State<BusinessSetupScreen> createState() => _BusinessSetupScreenState();
@@ -298,6 +302,16 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
   final businessFormKey = GlobalKey<FormState>();
   final nameController = TextEditingController();
   final numberController = TextEditingController();
+  late final TrainerCredentialReader _credentialReader =
+      widget.trainerCredentialReader ?? PluginTrainerCredentialReader();
+  TrainerQualification? qualification;
+  TrainerCredentialVerification? credentialVerification;
+  bool readingCredential = false;
+  bool checkingCredential = false;
+  String? credentialReadMessage;
+  String? credentialCheckError;
+  int _credentialReadGeneration = 0;
+  int _credentialCheckGeneration = 0;
   _TrainerStep trainerStep = _TrainerStep.register;
   final uploadedDocs = <int, PickedTrainerDocument>{};
   TrainerApplicationDocumentType certificationDocumentType =
@@ -942,9 +956,28 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
               ),
             ),
             const SizedBox(height: SetflowSpacing.section),
+            if (live) ...[
+              AppButton(
+                key: const Key('trainer-read-certificate'),
+                label: uploadedDocs.containsKey(0)
+                    ? '자격증 사진 다시 선택'
+                    : '자격증 사진으로 자동 입력',
+                icon: SetflowIcons.camera,
+                variant: AppButtonVariant.outlined,
+                isLoading: readingCredential,
+                onPressed: isSubmitting ? null : () => _pickTrainerDocument(0),
+              ),
+              const SizedBox(height: SetflowSpacing.sm),
+              Text(
+                credentialReadMessage ??
+                    '사진에서 이름과 발급번호를 읽어요. 읽은 정보는 직접 수정할 수 있어요.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: SetflowSpacing.lg),
+            ],
             AppTextField(
               controller: nameController,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => _credentialFieldsChanged(),
               label: '이름',
               hint: '실명을 입력해주세요',
               textInputAction: TextInputAction.next,
@@ -953,7 +986,7 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
             const SizedBox(height: SetflowSpacing.md2),
             AppTextField(
               controller: numberController,
-              onChanged: (_) => setState(() {}),
+              onChanged: (_) => _credentialFieldsChanged(),
               label: '자격증 번호',
               hint: '예: 생활스포츠지도사 123456',
               validator: _trainerNumberValidator,
@@ -963,7 +996,7 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
               label: live ? '다음 · 서류 제출' : '다음',
               icon: Icons.arrow_forward_rounded,
               isLoading: isSubmitting,
-              onPressed: filled
+              onPressed: filled && !readingCredential
                   ? () async {
                       if (businessFormKey.currentState?.validate() ?? false) {
                         setState(() => trainerStep = _TrainerStep.docs);
@@ -1009,25 +1042,38 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
           ),
           const SizedBox(height: SetflowSpacing.xxl2),
           if (live) ...[
-            DropdownButtonFormField<TrainerApplicationDocumentType>(
-              key: const Key('trainer-certificate-type'),
-              initialValue: certificationDocumentType,
-              decoration: const InputDecoration(labelText: '자격증 구분'),
-              items: const [
-                DropdownMenuItem(
-                  value: TrainerApplicationDocumentType.nationalCertificate,
-                  child: Text('국가 자격증'),
-                ),
-                DropdownMenuItem(
-                  value: TrainerApplicationDocumentType.privateCertificate,
-                  child: Text('민간 자격증'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => certificationDocumentType = value);
-                }
-              },
+            KeyedSubtree(
+              key: ValueKey(certificationDocumentType),
+              child: DropdownButtonFormField<TrainerApplicationDocumentType>(
+                key: const Key('trainer-certificate-type'),
+                initialValue: certificationDocumentType,
+                decoration: const InputDecoration(labelText: '자격증 구분'),
+                items: const [
+                  DropdownMenuItem(
+                    value: TrainerApplicationDocumentType.nationalCertificate,
+                    child: Text('국가 자격증'),
+                  ),
+                  DropdownMenuItem(
+                    value: TrainerApplicationDocumentType.privateCertificate,
+                    child: Text('민간 자격증'),
+                  ),
+                ],
+                onChanged: isSubmitting
+                    ? null
+                    : (value) {
+                        if (value != null) {
+                          setState(() {
+                            certificationDocumentType = value;
+                            if (value ==
+                                TrainerApplicationDocumentType
+                                    .privateCertificate) {
+                              qualification = null;
+                            }
+                            _invalidateCredentialCheck();
+                          });
+                        }
+                      },
+              ),
             ),
             const SizedBox(height: SetflowSpacing.md2),
           ],
@@ -1039,7 +1085,9 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
               child: SetflowCard(
                 key: Key('trainer-document-$index'),
                 onTap: live
-                    ? () => _pickTrainerDocument(index)
+                    ? (isSubmitting || readingCredential
+                          ? null
+                          : () => _pickTrainerDocument(index))
                     : () => setState(() {
                         if (uploaded) {
                           uploadedDocs.remove(index);
@@ -1084,7 +1132,7 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
                       ),
                     ),
                     Text(
-                      uploaded ? '업로드됨' : '업로드',
+                      uploaded ? '선택됨' : '업로드',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: uploaded
@@ -1097,6 +1145,10 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
               ),
             );
           }),
+          if (live) ...[
+            ..._credentialReviewFields(context),
+            const SizedBox(height: SetflowSpacing.lg),
+          ],
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1139,13 +1191,243 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
             label: '서류 제출하기',
             icon: Icons.arrow_forward_rounded,
             isLoading: isSubmitting,
-            onPressed: uploadedDocs.length >= 2
+            onPressed:
+                uploadedDocs.length >= 2 &&
+                    !readingCredential &&
+                    !checkingCredential
                 ? _submitTrainerDocuments
                 : null,
           ),
         ],
       ),
     );
+  }
+
+  void _invalidateCredentialCheck() {
+    _credentialCheckGeneration++;
+    checkingCredential = false;
+    credentialVerification = null;
+    credentialCheckError = null;
+  }
+
+  void _credentialFieldsChanged() {
+    setState(_invalidateCredentialCheck);
+  }
+
+  List<Widget> _credentialReviewFields(BuildContext context) {
+    final national =
+        certificationDocumentType ==
+        TrainerApplicationDocumentType.nationalCertificate;
+    final result = credentialVerification;
+    return [
+      Text('자격증 정보 확인', style: Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height: SetflowSpacing.sm),
+      if (readingCredential || credentialReadMessage != null) ...[
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            readingCredential ? '자격증 사진을 읽고 있어요.' : credentialReadMessage!,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        const SizedBox(height: SetflowSpacing.md),
+      ],
+      AppTextField(
+        key: const Key('trainer-holder-name'),
+        controller: nameController,
+        label: '자격증의 이름',
+        enabled: !isSubmitting,
+        onChanged: (_) => _credentialFieldsChanged(),
+      ),
+      const SizedBox(height: SetflowSpacing.md),
+      AppTextField(
+        key: const Key('trainer-credential-number'),
+        controller: numberController,
+        label: '자격증 발급번호',
+        enabled: !isSubmitting,
+        onChanged: (_) => _credentialFieldsChanged(),
+      ),
+      const SizedBox(height: SetflowSpacing.md),
+      if (national) ...[
+        DropdownButtonFormField<TrainerQualification>(
+          key: ValueKey(
+            'trainer-qualification-${qualification?.code ?? 'manual'}',
+          ),
+          initialValue: qualification,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: '공단 자격증 종류'),
+          hint: const Text('선택해주세요'),
+          items: [
+            const DropdownMenuItem(
+              value: null,
+              child: Text('기타 국가 자격증 · 서류 심사'),
+            ),
+            for (final item in TrainerQualification.values)
+              DropdownMenuItem(value: item, child: Text(item.label)),
+          ],
+          onChanged: isSubmitting
+              ? null
+              : (value) => setState(() {
+                  qualification = value;
+                  _invalidateCredentialCheck();
+                }),
+        ),
+        const SizedBox(height: SetflowSpacing.sm),
+        Text(
+          '확인을 누르면 이름·발급번호·자격 종류를 국민체육진흥공단에 보내 조회해요.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: SetflowSpacing.md),
+        AppButton(
+          key: const Key('trainer-verify-credential'),
+          label: result == null ? '공단 자격증 확인' : '공단 자격증 다시 확인',
+          variant: AppButtonVariant.outlined,
+          isLoading: checkingCredential,
+          onPressed:
+              qualification != null &&
+                  uploadedDocs.containsKey(0) &&
+                  !isSubmitting &&
+                  !readingCredential
+              ? _verifyTrainerCredential
+              : null,
+        ),
+        const SizedBox(height: SetflowSpacing.sm),
+      ],
+      if (result != null) ...[
+        _OnboardingAlert(
+          message: [
+            switch (result.status) {
+              TrainerCredentialStatus.matched => '공단 정보 일치 · 관리자 심사 예정',
+              TrainerCredentialStatus.notFound => '일치하는 자격증을 찾지 못했어요.',
+              TrainerCredentialStatus.administrativeAction =>
+                '행정처분 정보가 있어 관리자 확인이 필요해요.',
+              TrainerCredentialStatus.unavailable => '공단 조회 보류 · 서류 심사 가능',
+            },
+            result.message,
+            ...result.details,
+          ].join('\n'),
+          color: result.status == TrainerCredentialStatus.matched
+              ? context.setflowColors.success
+              : context.setflowColors.orange,
+          icon: result.status == TrainerCredentialStatus.matched
+              ? SetflowIcons.success
+              : SetflowIcons.pending,
+        ),
+        const SizedBox(height: SetflowSpacing.sm),
+      ],
+      if (credentialCheckError != null) ...[
+        _OnboardingAlert(
+          message: credentialCheckError!,
+          color: context.setflowColors.orange,
+          icon: SetflowIcons.cloudUnavailable,
+        ),
+        const SizedBox(height: SetflowSpacing.sm),
+      ],
+      Text(
+        national
+            ? '조회가 안 되거나 목록에 없는 자격증도 서류 심사를 받을 수 있어요. 최종 승인은 관리자가 진행해요.'
+            : '민간 자격증은 제출한 서류로 관리자가 심사해요.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ];
+  }
+
+  Future<void> _verifyTrainerCredential() async {
+    if (checkingCredential || isSubmitting || qualification == null) return;
+    final holderName = nameController.text.trim();
+    final credentialNumber = numberController.text.trim();
+    if (holderName.length < 2 ||
+        !RegExp(r'^\d{1,8}$').hasMatch(credentialNumber)) {
+      setState(
+        () => credentialCheckError = '자격증의 이름과 숫자로 된 발급번호(최대 8자리)를 확인해주세요.',
+      );
+      return;
+    }
+    final selectedQualification = qualification!;
+    final state = AppScope.of(context);
+    final generation = ++_credentialCheckGeneration;
+    setState(() {
+      checkingCredential = true;
+      credentialVerification = null;
+      credentialCheckError = null;
+    });
+    try {
+      if (!await _ensureBusinessAuthentication()) return;
+      if (!mounted || generation != _credentialCheckGeneration) return;
+      final result = await state
+          .verifyTrainerCredential(
+            holderName: holderName,
+            credentialNumber: credentialNumber,
+            qualification: selectedQualification,
+          )
+          .timeout(const Duration(seconds: 30));
+      if (!mounted || generation != _credentialCheckGeneration) return;
+      setState(() => credentialVerification = result);
+    } catch (_) {
+      if (mounted && generation == _credentialCheckGeneration) {
+        setState(
+          () => credentialCheckError =
+              '공단 조회를 완료하지 못했어요. 다시 확인하거나 서류 심사로 제출해주세요.',
+        );
+      }
+    } finally {
+      if (mounted && generation == _credentialCheckGeneration) {
+        setState(() => checkingCredential = false);
+      }
+    }
+  }
+
+  Future<void> _readTrainerCredential(PickedTrainerDocument document) async {
+    final generation = ++_credentialReadGeneration;
+    final previousName = nameController.text;
+    final previousNumber = numberController.text;
+    final previousQualification = qualification;
+    final previousDocumentType = certificationDocumentType;
+    setState(() {
+      readingCredential = true;
+      credentialReadMessage = '자격증 사진을 읽고 있어요.';
+      _invalidateCredentialCheck();
+    });
+    try {
+      final draft = await _credentialReader
+          .read(document)
+          .timeout(const Duration(seconds: 20));
+      if (!mounted || generation != _credentialReadGeneration) return;
+      setState(() {
+        var filled = false;
+        if (draft.holderName != null && nameController.text == previousName) {
+          nameController.text = draft.holderName!;
+          filled = true;
+        }
+        if (draft.credentialNumber != null &&
+            numberController.text == previousNumber) {
+          numberController.text = draft.credentialNumber!;
+          filled = true;
+        }
+        if (draft.qualification != null &&
+            qualification == previousQualification &&
+            certificationDocumentType == previousDocumentType) {
+          qualification = draft.qualification;
+          certificationDocumentType =
+              TrainerApplicationDocumentType.nationalCertificate;
+          filled = true;
+        }
+        credentialReadMessage = filled
+            ? '사진에서 읽은 정보를 채웠어요. 이름·발급번호·자격 종류를 확인해주세요.'
+            : '사진의 정보를 읽지 못했어요. 직접 입력해 서류를 제출할 수 있어요.';
+      });
+    } catch (_) {
+      if (mounted && generation == _credentialReadGeneration) {
+        setState(
+          () =>
+              credentialReadMessage = '자동 입력을 완료하지 못했어요. 직접 입력해 서류를 제출할 수 있어요.',
+        );
+      }
+    } finally {
+      if (mounted && generation == _credentialReadGeneration) {
+        setState(() => readingCredential = false);
+      }
+    }
   }
 
   Widget _trainerPending(BuildContext context) {
@@ -1434,6 +1716,11 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
   String? _trainerNumberValidator(String? value) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) return '자격증 번호를 입력해주세요.';
+    if (qualification != null) {
+      return RegExp(r'^[0-9]{1,8}$').hasMatch(text)
+          ? null
+          : '공단 자격증 발급번호는 숫자 8자리 이내로 입력해주세요.';
+    }
     if (text.length < 4) return '자격증 번호를 4자 이상 입력해주세요.';
     return null;
   }
@@ -1473,6 +1760,7 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
   }
 
   Future<void> _pickTrainerDocument(int index) async {
+    if (isSubmitting || readingCredential) return;
     final source = await showSetflowSheet<TrainerDocumentSource>(
       context,
       showDragHandle: true,
@@ -1502,7 +1790,14 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
                 title: const Text('선택한 파일 제거'),
                 onTap: () {
                   Navigator.pop(sheetContext);
-                  setState(() => uploadedDocs.remove(index));
+                  setState(() {
+                    uploadedDocs.remove(index);
+                    if (index == 0) {
+                      _credentialReadGeneration++;
+                      credentialReadMessage = null;
+                      _invalidateCredentialCheck();
+                    }
+                  });
                 },
               ),
           ],
@@ -1516,7 +1811,9 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
       setState(() {
         uploadedDocs[index] = document;
         submitError = null;
+        if (index == 0) _invalidateCredentialCheck();
       });
+      if (index == 0) await _readTrainerCredential(document);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -1552,21 +1849,40 @@ class _BusinessSetupScreenState extends State<BusinessSetupScreen> {
   Future<void> _submitTrainerDocuments() async {
     final state = AppScope.of(context);
     if (state.usesLiveBusinessData) {
-      if (isSubmitting) return;
+      if (isSubmitting || readingCredential || checkingCredential) return;
+      final invalidName = _requiredValidator(nameController.text, '이름');
+      final invalidNumber = _trainerNumberValidator(numberController.text);
+      if (invalidName != null || invalidNumber != null) {
+        setState(() => submitError = invalidName ?? invalidNumber);
+        return;
+      }
       setState(() {
         isSubmitting = true;
         submitError = null;
       });
       try {
         if (!await _ensureBusinessAuthentication()) return;
+        final checkedAt = credentialVerification?.checkedAt;
+        final expired =
+            checkedAt != null &&
+            DateTime.now().toUtc().difference(checkedAt.toUtc()) >=
+                const Duration(hours: 23, minutes: 59);
+        if (expired) {
+          setState(() => credentialVerification = null);
+        }
         await state.submitTrainerBusinessApplication(
           displayName: nameController.text.trim(),
           credentialNumber: numberController.text.trim(),
           documents: _trainerDocumentInputs(),
+          qualification: qualification,
+          credentialVerificationId: credentialVerification?.id,
         );
         if (!mounted) return;
         setState(() => trainerStep = _TrainerStep.pending);
-        AppSnackbar.success(context, '트레이너 인증 신청이 접수됐어요.');
+        AppSnackbar.success(
+          context,
+          expired ? '이전 조회가 만료되어 서류 심사로 접수됐어요.' : '트레이너 인증 신청이 접수됐어요.',
+        );
       } catch (_) {
         if (mounted) {
           setState(() => submitError = '신청을 제출하지 못했어요. 잠시 후 다시 시도해주세요.');

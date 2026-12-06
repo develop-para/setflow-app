@@ -1385,6 +1385,39 @@ class SupabaseBusinessRepository
   }
 
   @override
+  Future<TrainerCredentialVerification> verifyTrainerCredential({
+    required String holderName,
+    required String credentialNumber,
+    required TrainerQualification qualification,
+  }) async {
+    _requireUser();
+    final name = holderName.trim();
+    final number = credentialNumber.trim();
+    if (name.isEmpty || utf8.encode(name).length > 60) {
+      throw ArgumentError('자격증에 적힌 이름을 확인해주세요.');
+    }
+    if (!RegExp(r'^[0-9]{1,8}$').hasMatch(number)) {
+      throw ArgumentError('자격증 발급번호는 숫자 8자리 이내로 입력해주세요.');
+    }
+    final response = await _client.functions
+        .invoke(
+          'verify-trainer-credential',
+          body: {
+            'holderName': name,
+            'credentialNumber': number,
+            'qualificationCode': qualification.code,
+          },
+        )
+        .timeout(const Duration(seconds: 25));
+    final row = _mapValue(response.data);
+    if (row == null || response.status != 200) {
+      throw const FormatException('자격증 조회 결과를 받지 못했어요.');
+    }
+    _requiredUuid(row, 'id');
+    return _credentialVerificationFromRow(row);
+  }
+
+  @override
   Future<BusinessApplication> submitTrainerApplication(
     TrainerApplicationInput input,
   ) async {
@@ -1398,6 +1431,12 @@ class SupabaseBusinessRepository
       );
     }
     final documents = _validatedTrainerApplicationDocuments(input.documents);
+    final verificationId = input.credentialVerificationId == null
+        ? null
+        : _validatedUuid(
+            input.credentialVerificationId!,
+            'credentialVerificationId',
+          );
     final requestId = _newRepositoryUuidV4();
     final uploadedPaths = <String>[];
     final payload = <Map<String, String>>[];
@@ -1433,7 +1472,7 @@ class SupabaseBusinessRepository
       }
       rpcStarted = true;
       final result = await _client.rpc(
-        'submit_trainer_application',
+        'submit_trainer_application_verified',
         params: {
           'name': displayName,
           'certification_number': _requiredTrimmed(
@@ -1441,6 +1480,8 @@ class SupabaseBusinessRepository
             'credentialNumber',
           ),
           'documents': payload,
+          'qualification_code': input.qualification?.code,
+          'credential_verification_id': verificationId,
         },
       );
       return _applicationFromRpc(result, BusinessApplicationKind.trainer);
@@ -1496,7 +1537,11 @@ class SupabaseBusinessRepository
         .from('trainer_applications')
         .select(
           'id,trainer_id,user_id,name,submitted_at,sla_due_at,status,'
-          'reject_reason,reviewer_id',
+          'reject_reason,reviewer_id,qualification_code,credential_number,'
+          'credential_verification:trainer_credential_verifications!'
+          'trainer_applications_credential_verification_id_fkey('
+          'id,status,checked_at,message,details),'
+          'trainer_documents(id,doc_type,file_path)',
         );
     var gymQuery = _client
         .from('gym_applications')
@@ -1512,9 +1557,30 @@ class SupabaseBusinessRepository
       trainerQuery.order('submitted_at', ascending: false),
       gymQuery.order('submitted_at', ascending: false),
     ]);
+    final trainerRows = _mapListValue(results[0]);
+    for (final row in trainerRows) {
+      final documents = _mapListValue(row['trainer_documents']);
+      await Future.wait(
+        documents.map((document) async {
+          final path = _nullableString(document['file_path']);
+          if (path == null) return;
+          // Private evidence becomes a short-lived URL only when it is read.
+          try {
+            document['image_url'] = await _client.storage
+                .from('trainer-documents')
+                .createSignedUrl(path, 600);
+          } catch (_) {
+            // Preserve the queue and the evidence row when one object is missing
+            // or Storage is unavailable. Reviewers can refresh to retry.
+            document['image_url'] = null;
+          }
+        }),
+      );
+      row['trainer_documents'] = documents;
+    }
     final applications =
         <BusinessApplication>[
-          ..._mapListValue(results[0]).map(
+          ...trainerRows.map(
             (row) => _applicationFromRow(row, BusinessApplicationKind.trainer),
           ),
           ..._mapListValue(
@@ -3775,8 +3841,44 @@ BusinessApplication _applicationFromRow(
     reviewerId: _nullableUuid(row['reviewer_id']),
     submittedAt: _nullableDateTime(row['submitted_at']),
     slaDueAt: _nullableDateTime(row['sla_due_at']),
+    qualification: TrainerQualification.fromCode(row['qualification_code']),
+    credentialNumber: _nullableString(row['credential_number']),
+    credentialVerification: _mapValue(row['credential_verification']) == null
+        ? null
+        : _credentialVerificationFromRow(
+            _mapValue(row['credential_verification'])!,
+          ),
+    documents: _mapListValue(row['trainer_documents'])
+        .map(
+          (document) => BusinessApplicationDocument(
+            id: _requiredUuid(document, 'id'),
+            type: TrainerApplicationDocumentType.values.firstWhere(
+              (type) => type.databaseValue == document['doc_type'],
+              orElse: () => TrainerApplicationDocumentType.award,
+            ),
+            imageUrl: _nullableString(document['image_url']),
+          ),
+        )
+        .toList(growable: false),
   );
 }
+
+TrainerCredentialVerification _credentialVerificationFromRow(
+  Map<String, dynamic> row,
+) => TrainerCredentialVerification(
+  id: _requiredUuid(row, 'id'),
+  status: switch (row['status']) {
+    'matched' => TrainerCredentialStatus.matched,
+    'not_found' => TrainerCredentialStatus.notFound,
+    'administrative_action' => TrainerCredentialStatus.administrativeAction,
+    _ => TrainerCredentialStatus.unavailable,
+  },
+  checkedAt: _nullableDateTime(row['checked_at']),
+  message: _nullableString(row['message']) ?? '조회 결과를 확인하지 못했어요.',
+  details: row['details'] is List
+      ? (row['details'] as List).whereType<String>().toList(growable: false)
+      : const [],
+);
 
 BusinessApplication? _currentApplication(
   UserRole accountRole,
