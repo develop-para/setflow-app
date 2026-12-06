@@ -16,6 +16,9 @@ import 'package:setflow/theme.dart';
 const _memberId = 'member-chat';
 const _trainerId = 'trainer-chat';
 const _consultationId = 'consultation-chat';
+const _cancel = ValueKey('consultation-cancel');
+const _confirmCancellation = ValueKey('consultation-cancel-confirm');
+const _keepConsultation = ValueKey('consultation-cancel-keep');
 
 void main() {
   setUp(() => Auth.use(_ChatAuth()));
@@ -39,6 +42,7 @@ void main() {
 
     expect(find.byType(ConsultationChatScreen), findsOneWidget);
     expect(find.text('예전 답변'), findsOneWidget);
+    expect(find.byKey(_cancel), findsNothing);
     await tester.tap(find.byTooltip('상담 정보 보기'));
     await tester.pumpAndSettle();
     expect(find.text('상담 상세'), findsOneWidget);
@@ -174,6 +178,138 @@ void main() {
     expect(find.byType(ConsultationChatScreen), findsOneWidget);
   });
 
+  for (final status in [
+    BusinessConsultationStatus.pending,
+    BusinessConsultationStatus.assigned,
+  ]) {
+    testWidgets('member can cancel a consultation in ${status.name} state', (
+      tester,
+    ) async {
+      final updates = StreamController<BusinessConsultation>.broadcast();
+      addTearDown(updates.close);
+      final repository = _ChatRepository()
+        ..statusOverride = status
+        ..updates = updates.stream;
+      final state = AppState(businessRepository: repository);
+      addTearDown(state.dispose);
+      await state.initialize();
+      await _pump(tester, state, const CoachingScreen());
+
+      final active = find.byKey(
+        const ValueKey('coaching-active-consultation-$_consultationId'),
+      );
+      await tester.ensureVisible(active);
+      await tester.tap(active);
+      await tester.pumpAndSettle();
+      expect(find.byType(ConsultationChatScreen), findsOneWidget);
+
+      await _openCancellation(tester);
+      await tester.tap(find.byKey(_keepConsultation));
+      await tester.pumpAndSettle();
+      expect(repository.cancelledIds, isEmpty);
+      expect(state.memberConsultations.single.status, status);
+
+      final staleConsultation = repository.consultation;
+      final staleList = Completer<List<BusinessConsultation>>();
+      repository.nextList = staleList;
+      final refresh = state.refreshMemberConsultations();
+      await tester.pump();
+
+      await _openCancellation(tester);
+      await tester.tap(find.byKey(_confirmCancellation));
+      await tester.pumpAndSettle();
+      expect(repository.cancelledIds, [_consultationId]);
+      expect(
+        state.memberConsultations.single.status,
+        BusinessConsultationStatus.cancelled,
+      );
+      expect(find.byKey(_cancel), findsNothing);
+      expect(
+        find.byKey(const ValueKey('consultation-chat-draft')),
+        findsNothing,
+      );
+      expect(find.text('예전 답변'), findsOneWidget);
+
+      staleList.complete([staleConsultation]);
+      await refresh;
+      updates.add(staleConsultation);
+      await tester.pumpAndSettle();
+      expect(
+        state.memberConsultations.single.status,
+        BusinessConsultationStatus.cancelled,
+      );
+      expect(
+        find.byKey(const ValueKey('consultation-chat-draft')),
+        findsNothing,
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(active, findsNothing);
+      expect(find.text('진행 중 상담 0건'), findsOneWidget);
+      final history = find.byKey(
+        const ValueKey('coaching-consultation-history'),
+      );
+      await tester.ensureVisible(history);
+      await tester.tap(history);
+      await tester.pumpAndSettle();
+      final historyItem = find.byKey(
+        const ValueKey('consultation-history-item-$_consultationId'),
+      );
+      expect(historyItem, findsOneWidget);
+      await tester.tap(historyItem);
+      await tester.pumpAndSettle();
+      expect(find.byType(ConsultationChatScreen), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('consultation-chat-draft')),
+        findsNothing,
+      );
+      expect(find.text('예전 답변'), findsOneWidget);
+    });
+  }
+
+  testWidgets('a failed consultation cancellation keeps the action available', (
+    tester,
+  ) async {
+    final repository = _ChatRepository()
+      ..statusOverride = BusinessConsultationStatus.pending
+      ..cancelError = StateError('cancellation unavailable');
+    final state = AppState(businessRepository: repository);
+    addTearDown(state.dispose);
+    await state.initialize();
+    await _pump(
+      tester,
+      state,
+      const ConsultationChatScreen(
+        consultationId: _consultationId,
+        role: UserRole.member,
+      ),
+    );
+
+    await _openCancellation(tester);
+    await tester.tap(find.byKey(_confirmCancellation));
+    await tester.pumpAndSettle();
+    expect(repository.cancelledIds, [_consultationId]);
+    expect(
+      state.memberConsultations.single.status,
+      BusinessConsultationStatus.pending,
+    );
+    expect(find.byKey(_cancel), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('consultation-cancel-error')),
+      findsOneWidget,
+    );
+
+    repository.cancelError = null;
+    await tester.tap(find.byKey(_confirmCancellation));
+    await tester.pumpAndSettle();
+    expect(repository.cancelledIds, [_consultationId, _consultationId]);
+    expect(
+      state.memberConsultations.single.status,
+      BusinessConsultationStatus.cancelled,
+    );
+  });
+
   for (final event in [
     'consultation_reply',
     'consultation_message',
@@ -216,6 +352,15 @@ void main() {
   }
 }
 
+Future<void> _openCancellation(WidgetTester tester) async {
+  final action = find.byKey(_cancel);
+  await tester.ensureVisible(action);
+  await tester.tap(action);
+  await tester.pumpAndSettle();
+  expect(find.byKey(_confirmCancellation), findsOneWidget);
+  expect(find.byKey(_keepConsultation), findsOneWidget);
+}
+
 Future<void> _pump(WidgetTester tester, AppState state, Widget screen) async {
   await tester.binding.setSurfaceSize(const Size(480, 1100));
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -243,6 +388,11 @@ class _ChatRepository extends Fake
   int assignCalls = 0;
   int loadCalls = 0;
   String? assignedTrainerId;
+  BusinessConsultationStatus? statusOverride;
+  Completer<List<BusinessConsultation>>? nextList;
+  Stream<BusinessConsultation>? updates;
+  final cancelledIds = <String>[];
+  Object? cancelError;
 
   BusinessConsultation get consultation => BusinessConsultation(
     id: _consultationId,
@@ -250,9 +400,11 @@ class _ChatRepository extends Fake
     trainerId: _trainerId,
     assignedTrainerId: assignedTrainerId,
     gymId: 'gym-chat',
-    status: includeFollowUp && role == UserRole.member
-        ? BusinessConsultationStatus.pending
-        : BusinessConsultationStatus.replied,
+    status:
+        statusOverride ??
+        (includeFollowUp && role == UserRole.member
+            ? BusinessConsultationStatus.pending
+            : BusinessConsultationStatus.replied),
     isRead: true,
     memberName: '채팅 회원',
     trainerName: '담당 코치',
@@ -337,8 +489,19 @@ class _ChatRepository extends Fake
   Future<List<PublicTrainer>> listPublicTrainers() async => const [];
 
   @override
-  Future<List<BusinessConsultation>> listMyConsultations() async =>
-      omitListCache ? [] : [consultation];
+  Future<List<BusinessConsultation>> listMyConsultations() async {
+    final queued = nextList;
+    nextList = null;
+    if (queued != null) return queued.future;
+    return omitListCache ? [] : [consultation];
+  }
+
+  @override
+  Future<void> cancelMyConsultation(String consultationId) async {
+    cancelledIds.add(consultationId);
+    if (cancelError case final Object error) throw error;
+    statusOverride = BusinessConsultationStatus.cancelled;
+  }
 
   @override
   Future<MemberSharingPreferences> loadMySharingPreferences() async =>
@@ -380,7 +543,7 @@ class _ChatRepository extends Fake
 
   @override
   Stream<BusinessConsultation> watchConsultation(String id) =>
-      const Stream.empty();
+      updates ?? const Stream.empty();
 
   @override
   Future<BusinessConsultation> sendConsultationMessage(

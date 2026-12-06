@@ -640,8 +640,9 @@ class SupabaseBusinessRepository
         unreadConsultations: consultations
             .where(
               (item) =>
-                  !item.isRead ||
-                  item.status == BusinessConsultationStatus.pending,
+                  item.status != BusinessConsultationStatus.cancelled &&
+                  (!item.isRead ||
+                      item.status == BusinessConsultationStatus.pending),
             )
             .length,
         activeMembers: baseDashboard.activeMembers,
@@ -877,6 +878,17 @@ class SupabaseBusinessRepository
       }
     }
     return List.unmodifiable(consultations);
+  }
+
+  @override
+  Future<void> cancelMyConsultation(String consultationId) async {
+    _requireUser();
+    await _client.rpc(
+      'cancel_business_consultation',
+      params: {
+        'consultation_id': _validatedUuid(consultationId, 'consultationId'),
+      },
+    );
   }
 
   @override
@@ -3821,6 +3833,7 @@ BusinessConsultationStatus _consultationStatusFromDatabase(Object? value) {
     'answered' => BusinessConsultationStatus.answered,
     'assigned' => BusinessConsultationStatus.assigned,
     'replied' => BusinessConsultationStatus.replied,
+    'cancelled' => BusinessConsultationStatus.cancelled,
     _ => BusinessConsultationStatus.unknown,
   };
 }

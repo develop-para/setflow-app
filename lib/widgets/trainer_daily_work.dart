@@ -224,6 +224,7 @@ class _TrainerDailyWorkState extends State<TrainerDailyWork> {
 /// A member's follow-up returns the conversation to the reply queue even when
 /// an earlier trainer reply exists. Reading a message alone does not resolve it.
 bool trainerConsultationNeedsReply(BusinessConsultation item) {
+  if (item.status == BusinessConsultationStatus.cancelled) return false;
   final latest = item.latestMessage;
   if (latest != null) return latest.sender == BusinessMessageSender.member;
   return item.status != BusinessConsultationStatus.answered &&

@@ -4824,6 +4824,8 @@ class AppState extends ChangeNotifier {
             status: switch (record.status) {
               BusinessConsultationStatus.answered ||
               BusinessConsultationStatus.replied => ConsultationStatus.answered,
+              BusinessConsultationStatus.cancelled =>
+                ConsultationStatus.cancelled,
               BusinessConsultationStatus.pending ||
               BusinessConsultationStatus.assigned ||
               BusinessConsultationStatus.unknown => ConsultationStatus.waiting,
@@ -4841,9 +4843,13 @@ class AppState extends ChangeNotifier {
   /// 전송 직전 시작한 조회가 늦게 도착해 최신 답변을 지울 수 없다.
   void applyConsultationChatUpdate(BusinessConsultation consultation) {
     if (_disposed) return;
-    bool canReplace(BusinessConsultation previous) => previous.messages.every(
-      (message) => consultation.messages.any((item) => item.id == message.id),
-    );
+    bool canReplace(BusinessConsultation previous) =>
+        (previous.status != BusinessConsultationStatus.cancelled ||
+            consultation.status == BusinessConsultationStatus.cancelled) &&
+        previous.messages.every(
+          (message) =>
+              consultation.messages.any((item) => item.id == message.id),
+        );
 
     var changed = false;
     final memberIndex = memberConsultations.indexWhere(
@@ -6060,6 +6066,52 @@ class AppState extends ChangeNotifier {
     consultation.recommendationProfileShareRevokedAt ??= DateTime.now();
     _schedulePersist();
     notifyListeners();
+  }
+
+  Future<void> cancelMemberConsultation(String consultationId) async {
+    if (role != UserRole.member) {
+      throw StateError('Only members can cancel their consultations.');
+    }
+    final repository = businessRepository;
+    if (repository == null) {
+      final consultation = consultations
+          .where((item) => item.id == consultationId)
+          .firstOrNull;
+      if (consultation?.status == ConsultationStatus.cancelled) return;
+      if (consultation == null ||
+          consultation.status != ConsultationStatus.waiting) {
+        throw StateError(
+          'The consultation is no longer open for cancellation.',
+        );
+      }
+      consultation.status = ConsultationStatus.cancelled;
+      if (consultation.sharedRecommendationProfile != null) {
+        consultation.recommendationProfileShareRevokedAt ??= DateTime.now();
+      }
+      _schedulePersist();
+      notifyListeners();
+      return;
+    }
+
+    await _runBusinessMutation<
+      void
+    >('business-consultation:cancel:$consultationId', (accountEpoch) async {
+      await repository.cancelMyConsultation(consultationId);
+      if (!_isCurrentAccount(accountEpoch)) return;
+      // A list request started before the mutation can still contain the old status.
+      _memberConsultationRequestSequence++;
+      memberConsultationsLoading = false;
+      memberConsultationsError = null;
+      final current = memberConsultations
+          .where((item) => item.id == consultationId)
+          .firstOrNull;
+      if (current != null) {
+        applyConsultationChatUpdate(current.asCancelled());
+      } else {
+        // A consultation opened from a link may not have been listed yet.
+        unawaited(refreshMemberConsultations().catchError((Object _) {}));
+      }
+    });
   }
 
   void startCoaching(ConsultationData consultation) {

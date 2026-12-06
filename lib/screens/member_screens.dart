@@ -4628,6 +4628,9 @@ class _ConsultationHistoryScreenState extends State<ConsultationHistoryScreen> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final history = _historicalMemberConsultations(state);
+    final hasCancelled = history.any(
+      (entry) => entry.consultation.status == ConsultationStatus.cancelled,
+    );
     final initialLoadFailed =
         state.usesLiveBusinessData &&
         state.memberConsultationsError != null &&
@@ -4679,7 +4682,7 @@ class _ConsultationHistoryScreenState extends State<ConsultationHistoryScreen> {
                   key: ValueKey('consultation-history-empty'),
                   icon: Icons.history_rounded,
                   title: '아직 과거 상담 이력이 없어요',
-                  message: '답변이 완료된 상담이 여기에 모여요.',
+                  message: '완료하거나 취소한 상담이 여기에 모여요.',
                 ),
               )
             else ...[
@@ -4692,7 +4695,9 @@ class _ConsultationHistoryScreenState extends State<ConsultationHistoryScreen> {
                 ),
                 sliver: SliverToBoxAdapter(
                   child: Text(
-                    '답변이 완료된 상담 ${history.length}건',
+                    hasCancelled
+                        ? '과거 상담 ${history.length}건'
+                        : '답변이 완료된 상담 ${history.length}건',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(),
                   ),
                 ),
@@ -4808,38 +4813,43 @@ class _ConsultationHistoryCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w800, height: 1.45),
             ),
-            const SizedBox(height: SetflowSpacing.md),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(SetflowSpacing.md),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(SetflowRadii.md),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    latestMessage?.sender == BusinessMessageSender.member
-                        ? '내 마지막 메시지'
-                        : '전문가 답변',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(),
-                  ),
-                  const SizedBox(height: SetflowSpacing.xs),
-                  Text(
-                    answer == null || answer.isEmpty
-                        ? '답변 내용을 상세 화면에서 확인해주세요.'
-                        : answer,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      height: 1.45,
+            if (consultation.status != ConsultationStatus.cancelled ||
+                (answer?.isNotEmpty ?? false)) ...[
+              const SizedBox(height: SetflowSpacing.md),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(SetflowSpacing.md),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(SetflowRadii.md),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      latestMessage?.sender == BusinessMessageSender.member
+                          ? '내 마지막 메시지'
+                          : '전문가 답변',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelMedium?.copyWith(),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: SetflowSpacing.xs),
+                    Text(
+                      answer == null || answer.isEmpty
+                          ? '답변 내용을 상세 화면에서 확인해주세요.'
+                          : answer,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -4871,6 +4881,10 @@ class _MemberConsultationBadge extends StatelessWidget {
         '상담 완료',
         context.setflowColors.success,
       ),
+      BusinessConsultationStatus.cancelled => (
+        '상담 취소',
+        Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
       BusinessConsultationStatus.unknown => (
         '상태 확인 필요',
         context.setflowColors.error,
@@ -4879,6 +4893,10 @@ class _MemberConsultationBadge extends StatelessWidget {
         ConsultationStatus.waiting => ('답변 대기', context.setflowColors.orange),
         ConsultationStatus.answered => ('상담 완료', context.setflowColors.success),
         ConsultationStatus.coaching => ('코칭 중', context.setflowColors.blue),
+        ConsultationStatus.cancelled => (
+          '상담 취소',
+          Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       },
     };
     return Container(
@@ -4918,11 +4936,7 @@ List<_MemberConsultationEntry> _activeMemberConsultations(AppState state) {
         .toList(growable: false);
   }
   return state.memberConsultations
-      .where(
-        (item) =>
-            item.status == BusinessConsultationStatus.pending ||
-            item.status == BusinessConsultationStatus.assigned,
-      )
+      .where((item) => item.status.canCancel)
       .map(_memberConsultationEntry)
       .toList(growable: false);
 }
@@ -4930,7 +4944,11 @@ List<_MemberConsultationEntry> _activeMemberConsultations(AppState state) {
 List<_MemberConsultationEntry> _historicalMemberConsultations(AppState state) {
   if (!state.usesLiveBusinessData) {
     return state.consultations
-        .where((item) => item.status == ConsultationStatus.answered)
+        .where(
+          (item) =>
+              item.status == ConsultationStatus.answered ||
+              item.status == ConsultationStatus.cancelled,
+        )
         .map((item) => _MemberConsultationEntry(consultation: item))
         .toList(growable: false);
   }
@@ -4938,7 +4956,8 @@ List<_MemberConsultationEntry> _historicalMemberConsultations(AppState state) {
       .where(
         (item) =>
             item.status == BusinessConsultationStatus.answered ||
-            item.status == BusinessConsultationStatus.replied,
+            item.status == BusinessConsultationStatus.replied ||
+            item.status == BusinessConsultationStatus.cancelled,
       )
       .map(_memberConsultationEntry)
       .toList(growable: false);
@@ -4975,11 +4994,12 @@ ConsultationData _consultationDataFromCloud(BusinessConsultation record) {
     level: record.level ?? '',
     question: record.question ?? '',
     createdAt: record.createdAt ?? DateTime.now(),
-    status:
-        record.status == BusinessConsultationStatus.answered ||
-            record.status == BusinessConsultationStatus.replied
-        ? ConsultationStatus.answered
-        : ConsultationStatus.waiting,
+    status: switch (record.status) {
+      BusinessConsultationStatus.answered ||
+      BusinessConsultationStatus.replied => ConsultationStatus.answered,
+      BusinessConsultationStatus.cancelled => ConsultationStatus.cancelled,
+      _ => ConsultationStatus.waiting,
+    },
     response: responseMessages.lastOrNull?.text,
     sharedRecommendationProfile: record.sharedRecommendationProfile,
     recommendationProfileShareRevokedAt:

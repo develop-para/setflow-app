@@ -1845,6 +1845,10 @@ class _FakeBusinessRepository implements BusinessRepository {
   Future<List<BusinessConsultation>> listMyConsultations() async => const [];
 
   @override
+  Future<void> cancelMyConsultation(String consultationId) async =>
+      throw UnimplementedError();
+
+  @override
   Future<MemberSharingPreferences> loadMySharingPreferences() async =>
       const MemberSharingPreferences(
         shareBodyData: false,

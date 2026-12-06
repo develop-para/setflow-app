@@ -8,6 +8,7 @@ import '../data/business_repository.dart';
 import '../services/auth_service.dart';
 import '../theme.dart';
 import '../theme/icons.dart';
+import '../widgets/consultation_cancel_dialog.dart';
 import 'coaching_workout_screens.dart' show CoachingAccountBoundary;
 
 /// 상담 신청에서 시작한 대화를 회원과 담당자가 같은 화면에서 이어간다.
@@ -231,8 +232,15 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
     final stale = oldMessages.any(
       (message) => !value.messages.any((newer) => newer.id == message.id),
     );
+    final current = _consultation;
     final consultation = _withMessages(
-      stale ? _consultation! : value,
+      value.status == BusinessConsultationStatus.cancelled
+          ? value
+          : current != null &&
+                (stale ||
+                    current.status == BusinessConsultationStatus.cancelled)
+          ? current
+          : value,
       messages,
     );
     setState(() {
@@ -242,6 +250,29 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
     });
     AppScope.of(context).applyConsultationChatUpdate(consultation);
     if (followLatest) _showLatest();
+  }
+
+  bool get _cancelled {
+    if (_consultation?.status == BusinessConsultationStatus.cancelled) {
+      return true;
+    }
+    return widget.screen.role == UserRole.member &&
+        AppScope.of(context).memberConsultations.any(
+          (item) =>
+              item.id == widget.screen.consultationId &&
+              item.status == BusinessConsultationStatus.cancelled,
+        );
+  }
+
+  Future<void> _cancel() async {
+    final cancelled = await showConsultationCancelDialog(
+      context,
+      widget.screen.consultationId,
+    );
+    final consultation = _consultation;
+    if (mounted && cancelled && consultation != null) {
+      _accept(consultation.asCancelled());
+    }
   }
 
   void _showLatest() {
@@ -257,6 +288,7 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
     if (_sending ||
         !_verified ||
         _denied ||
+        _cancelled ||
         text.isEmpty ||
         text.length > 4000) {
       return;
@@ -331,6 +363,15 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
       appBar: AppBar(
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          if (!_denied &&
+              !_cancelled &&
+              widget.screen.role == UserRole.member &&
+              (consultation?.status.canCancel ?? false))
+            TextButton(
+              key: const ValueKey('consultation-cancel'),
+              onPressed: _cancel,
+              child: const Text('상담 취소'),
+            ),
           if (widget.screen.onShowDetails != null && _verified && !_denied)
             IconButton(
               tooltip: '상담 정보 보기',
@@ -425,7 +466,12 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
               onPressed: _showLatest,
               child: const Text('새 메시지 보기'),
             ),
-          if (_verified && _consultation != null)
+          if (_verified && _cancelled)
+            const Padding(
+              padding: SetflowInsets.bottomAction,
+              child: Text('취소된 상담이에요.'),
+            )
+          else if (_verified && _consultation != null)
             _composer(context, maxLines: maxLines, style: inputStyle),
         ],
       );

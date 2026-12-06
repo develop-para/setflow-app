@@ -1145,7 +1145,7 @@ class CommunityPost {
   };
 }
 
-enum ConsultationStatus { waiting, answered, coaching }
+enum ConsultationStatus { waiting, answered, coaching, cancelled }
 
 class ConsultationData {
   ConsultationData({

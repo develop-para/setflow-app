@@ -1307,7 +1307,7 @@ class GymOperationsPage extends StatelessWidget {
         : state.routines.length + state.marketRoutines.length;
     final unansweredConsultations = state.usesLiveBusinessData
         ? state.businessConsultations
-              .where((item) => !_hasBusinessReply(item))
+              .where(_isBusinessConsultationPending)
               .length
         : int.tryParse(facts['consultations'] ?? '') ?? 0;
     final visitingTrainerCount = state.coachingSessionRecords
@@ -4740,7 +4740,7 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
 
   Widget _buildLiveConsultations(BuildContext context, AppState state) {
     final pending = state.businessConsultations
-        .where((item) => !_hasBusinessReply(item))
+        .where(_isBusinessConsultationPending)
         .toList(growable: false);
     final visible = unreadOnly ? pending : state.businessConsultations;
     final refreshing = _refreshInFlight != null;
@@ -4879,7 +4879,9 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
                       itemCount: visible.length,
                       itemBuilder: (context, index) {
                         final item = visible[index];
-                        final done = _hasBusinessReply(item);
+                        final cancelled =
+                            item.status == BusinessConsultationStatus.cancelled;
+                        final done = cancelled || _hasBusinessReply(item);
                         // 수신함은 읽는 목록 — 데모 목록과 같은 헤어라인 줄.
                         return InkWell(
                           onTap: _openConsultationIds.contains(item.id)
@@ -4950,6 +4952,7 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
                                         ).textTheme.labelSmall,
                                       ),
                                       Text(item.goal ?? '운동 목표 미등록'),
+                                      if (cancelled) const Text('상담 취소'),
                                       if (item.sharedRecommendationProfile !=
                                               null &&
                                           item.recommendationProfileShareRevokedAt ==
@@ -5049,6 +5052,8 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
     BusinessConsultation consultation, {
     bool allowReplies = true,
   }) async {
+    final cancelled =
+        consultation.status == BusinessConsultationStatus.cancelled;
     final controller = TextEditingController();
     final formKey = GlobalKey<FormState>();
     var submitting = false;
@@ -5108,7 +5113,9 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
                       ),
                       const SizedBox(height: SetflowSpacing.sm),
                       Text(consultation.question ?? '질문 내용이 없습니다.'),
-                      if (widget.role == UserRole.trainer &&
+                      if (cancelled) const Text('상담 취소'),
+                      if (!cancelled &&
+                          widget.role == UserRole.trainer &&
                           managementRepository(context) != null)
                         OutlinedButton(
                           key: const ValueKey(
@@ -5159,7 +5166,7 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
                           ),
                         ),
                       ],
-                      if (widget.role == UserRole.gym) ...[
+                      if (!cancelled && widget.role == UserRole.gym) ...[
                         const SizedBox(height: SetflowSpacing.lg),
                         DropdownButtonFormField<String>(
                           key: const Key('consultation-trainer-select'),
@@ -5225,7 +5232,7 @@ class _ConsultationQueuePageState extends State<ConsultationQueuePage> {
                                 },
                         ),
                       ],
-                      if (allowReplies) ...[
+                      if (allowReplies && !cancelled) ...[
                         const SizedBox(height: SetflowSpacing.xl),
                         AppTextField(
                           controller: controller,
@@ -5401,6 +5408,10 @@ bool _hasBusinessReply(BusinessConsultation consultation) {
         message.sender == BusinessMessageSender.gym,
   );
 }
+
+bool _isBusinessConsultationPending(BusinessConsultation consultation) =>
+    consultation.status != BusinessConsultationStatus.cancelled &&
+    !_hasBusinessReply(consultation);
 
 String _businessConsultationModeLine(
   AppState state,

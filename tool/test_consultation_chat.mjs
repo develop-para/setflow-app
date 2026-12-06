@@ -42,13 +42,22 @@ await db.exec(`
   create table public.gym_trainers(gym_id uuid,trainer_id uuid,trainer_user_id uuid,status text);
   create table public.admin_users(user_id uuid,status text);
   create table public.consultations(id uuid primary key,user_id uuid,trainer_id uuid,assigned_trainer_id uuid,
-    gym_id uuid,requester_name text,question text,status text default 'pending',is_read boolean default false);
+    gym_id uuid,requester_name text,question text,status text default 'pending'
+      check(status in ('pending','assigned','answered','replied')),is_read boolean default false);
   create table public.consultation_messages(id uuid primary key default gen_random_uuid(),request_id uuid,
     consultation_id uuid references consultations(id),sender_type text check(sender_type in ('user','trainer','gym')),
     sender_id uuid,text text,created_at timestamptz default now());
   create unique index consultation_messages_sender_request_uidx on consultation_messages(sender_id,request_id)
     where request_id is not null;
   create table public.app_state_snapshots(user_id uuid primary key,payload jsonb);
+  create table public.consultation_recommendation_profile_shares(
+    consultation_id uuid primary key references consultations(id), revoked_at timestamptz);
+  create table public.coaching_management_links(id uuid primary key,
+    consultation_id uuid references consultations(id), status text not null,
+    source_link_id uuid references coaching_management_links(id), ended_at timestamptz);
+  create table private.consultation_assignment_requests(request_id uuid primary key,
+    consultation_id uuid references consultations(id), gym_id uuid,
+    trainer_id uuid, assigned_by_user_id uuid);
   create table public.user_notifications(id uuid default gen_random_uuid(),user_id uuid,kind text,title text,body text,data jsonb);
   create table public.push_outbox(id uuid default gen_random_uuid(),user_id uuid,kind text,title text,body text,data jsonb);
   create table public.device_tokens(user_id uuid,token text);
@@ -68,6 +77,8 @@ await db.exec(`
 `);
 await db.exec(sourceFunction('supabase/migrations/20260919163342_server_managed_workspace_access.sql', 'private.has_active_app_session('));
 await db.exec(sourceFunction('supabase/migrations/20260816130351_consultation_trainer_handoff.sql', 'private.can_access_business_consultation('));
+await db.exec(sourceFunction('supabase/migrations/20260816130351_consultation_trainer_handoff.sql', 'private.assign_business_consultation('));
+await db.exec(sourceFunction('supabase/migrations/20260816130351_consultation_trainer_handoff.sql', 'public.assign_business_consultation('));
 await db.exec(sourceFunction('supabase/migrations/20260828090000_push_catalog.sql', 'private.push_enabled('));
 await db.exec(sourceFunction('supabase/migrations/20260828090000_push_catalog.sql', 'private.display_name_of('));
 await db.exec(sourceFunction('supabase/migrations/20260903090000_notification_inbox.sql', 'private.enqueue_push('));
@@ -90,6 +101,7 @@ await db.exec(`
     for each row execute function private.notify_consultation_reply();
 `);
 await db.exec(readFileSync('supabase/migrations/20261001070634_consultation_chat.sql','utf8'));
+await db.exec(readFileSync('supabase/migrations/20261206020000_member_consultation_cancellation.sql','utf8'));
 await db.exec(sourceFunction('supabase/migrations/20260816131113_consultation_request_idempotency.sql', 'public.reply_business_consultation('));
 await db.exec(`
   revoke all on function public.reply_business_consultation(uuid,uuid,text) from public,anon;
@@ -226,5 +238,53 @@ assert.deepEqual((await sql('select text from consultation_messages order by cre
 const secondNotices = await admin('select * from user_notifications where user_id=$1',[secondMember]);
 assert.equal(secondNotices.length,1);
 assert.equal(secondNotices[0].data.consultationId,secondDirect);
+
+const cancel = consultation => sql('select public.cancel_business_consultation($1)',[consultation]);
+const cancelled = id(34), assignedCancelled = id(35);
+const pendingLink = id(40), activeLink = id(41), transfer = id(42), otherLink = id(43);
+await admin("update gyms set status='verified' where id=$1",[gym]);
+await admin(`insert into consultations(id,user_id,trainer_id,gym_id,requester_name,question)
+  values($1,$2,$3,null,'회원','취소할 질문'),($4,$2,null,$5,'회원','담당 배정 뒤 취소')`,
+  [cancelled,member,trainer,assignedCancelled,gym]);
+const assign = () => sql('select public.assign_business_consultation($1,$2,$3,$4) result',
+  [request(),assignedCancelled,gym,trainer]);
+await asUser(gymOwner);
+assert.equal((await assign())[0].result.status,'assigned');
+await admin('insert into consultation_recommendation_profile_shares(consultation_id) values($1),($2)',
+  [cancelled,secondDirect]);
+await admin(`insert into coaching_management_links(id,consultation_id,status,source_link_id)
+  values($1,$5,'pending',null),($2,$5,'active',null),($3,$5,'pending',$2),($4,$6,'pending',null)`,
+  [pendingLink,activeLink,transfer,otherLink,cancelled,secondDirect]);
+
+await asUser(member);
+await send(cancelled,'이미 저장된 메시지');
+await asUser(trainerUser); await refusal(()=>cancel(cancelled));
+await asUser(secondMember); await refusal(()=>cancel(cancelled));
+await asUser(member,'authenticated',null); await refusal(()=>cancel(cancelled));
+await asUser(member,'anon'); await refusal(()=>cancel(cancelled));
+await asUser(member);
+await refusal(()=>cancel(direct),'23514');
+await cancel(cancelled);
+await cancel(assignedCancelled);
+const memberCancelled = await sql('select status,is_read,question from consultations where id=$1',[cancelled]);
+assert.deepEqual(memberCancelled,[{status:'cancelled',is_read:true,question:'취소할 질문'}]);
+assert.equal((await sql('select status from consultations where id=$1',[assignedCancelled]))[0].status,'cancelled');
+assert.equal((await sql('select text from consultation_messages where consultation_id=$1',[cancelled]))[0].text,'이미 저장된 메시지');
+const shareBeforeRetry = await admin('select revoked_at from consultation_recommendation_profile_shares where consultation_id=$1',[cancelled]);
+assert.ok(shareBeforeRetry[0].revoked_at);
+await asUser(member); await cancel(cancelled);
+assert.deepEqual(await admin('select revoked_at from consultation_recommendation_profile_shares where consultation_id=$1',[cancelled]),shareBeforeRetry);
+assert.equal((await admin('select revoked_at from consultation_recommendation_profile_shares where consultation_id=$1',[secondDirect]))[0].revoked_at,null);
+const linkStatus = await admin('select status,ended_at from coaching_management_links order by id');
+assert.deepEqual(linkStatus.map(link=>link.status),['ended','active','pending','pending']);
+assert.ok(linkStatus[0].ended_at);
+await refusal(()=>admin("insert into coaching_management_links(id,consultation_id,status) values($1,$2,'pending')",[id(44),cancelled]),'23514');
+await asUser(member); await refusal(()=>send(cancelled,'취소 뒤 새 질문'),'23514');
+await asUser(trainerUser);
+await refusal(()=>send(cancelled,'취소 뒤 답변',request(),'reply_business_consultation'),'23514');
+assert.equal((await sql('select text from consultation_messages where consultation_id=$1',[cancelled])).length,1);
+assert.equal((await sql('select status from consultations where id=$1',[cancelled]))[0].status,'cancelled');
+await asUser(gymOwner);
+await refusal(assign,'23514');
 await db.close();
-console.log('Consultation chat passed: member/trainer/gym messaging, canonical sender, retries, pending state, RLS, session revocation, reassignment, notification routing and multiple isolated member conversations.');
+console.log('Consultation chat passed: member/trainer/gym messaging, canonical sender, retries, pending state, RLS, session revocation, reassignment, notification routing, isolated member conversations and owner cancellation.');

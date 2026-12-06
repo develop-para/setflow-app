@@ -44,11 +44,16 @@ enum BusinessConsultationStatus {
   answered('answered'),
   assigned('assigned'),
   replied('replied'),
+  cancelled('cancelled'),
   unknown('unknown');
 
   const BusinessConsultationStatus(this.databaseValue);
 
   final String databaseValue;
+
+  bool get canCancel =>
+      this == BusinessConsultationStatus.pending ||
+      this == BusinessConsultationStatus.assigned;
 }
 
 enum BusinessMessageSender {
@@ -1168,6 +1173,32 @@ class BusinessConsultation {
   final DateTime? recommendationProfileShareRevokedAt;
   final List<BusinessConsultationMessage> messages;
 
+  BusinessConsultation asCancelled() => BusinessConsultation(
+    id: id,
+    userId: userId,
+    status: BusinessConsultationStatus.cancelled,
+    isRead: true,
+    messages: messages,
+    mode: mode,
+    matchingSource: matchingSource,
+    requestedRegionCode: requestedRegionCode,
+    trainerId: trainerId,
+    gymId: gymId,
+    routineId: routineId,
+    assignedTrainerId: assignedTrainerId,
+    memberName: memberName,
+    memberAvatarUrl: memberAvatarUrl,
+    trainerName: trainerName,
+    gymName: gymName,
+    specialty: specialty,
+    goal: goal,
+    level: level,
+    question: question,
+    createdAt: createdAt,
+    recommendationProfileSharedAt: recommendationProfileSharedAt,
+    recommendationProfileShareRevokedAt: recommendationProfileShareRevokedAt,
+  );
+
   BusinessConsultationMessage? get latestMessage {
     BusinessConsultationMessage? latest;
     for (final message in messages) {
@@ -1793,6 +1824,8 @@ abstract interface class BusinessRepository {
   Future<List<PublicTrainer>> listPublicTrainers();
 
   Future<List<BusinessConsultation>> listMyConsultations();
+
+  Future<void> cancelMyConsultation(String consultationId);
 
   Future<MemberSharingPreferences> loadMySharingPreferences();
 

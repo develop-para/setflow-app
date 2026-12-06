@@ -15,6 +15,7 @@ import '../theme/icons.dart';
 import '../theme/muscle_illustrations.dart';
 import '../widgets/auth_gate.dart';
 import '../widgets/common.dart';
+import '../widgets/consultation_cancel_dialog.dart';
 import '../widgets/recommendation_profile_summary.dart';
 import '../widgets/routine_icon_picker.dart';
 import 'recommendation_profile_screen.dart';
@@ -2748,6 +2749,19 @@ class _ConsultationDetailScreenState extends State<ConsultationDetailScreen> {
       );
     }
     final liveData = state.usesLiveBusinessData;
+    final liveStatus = state.memberConsultations
+        .where((item) => item.id == consultation.id)
+        .firstOrNull
+        ?.status;
+    final cancelled =
+        consultation.status == ConsultationStatus.cancelled ||
+        liveStatus == BusinessConsultationStatus.cancelled;
+    final canCancel =
+        state.role == UserRole.member &&
+        !cancelled &&
+        (liveData
+            ? (liveStatus?.canCancel ?? false)
+            : consultation.status == ConsultationStatus.waiting);
     return Scaffold(
       appBar: AppBar(title: const Text('상담 상세')),
       body: ListView(
@@ -2766,7 +2780,11 @@ class _ConsultationDetailScreenState extends State<ConsultationDetailScreen> {
           ],
           Row(
             children: [
-              _StatusChip(status: consultation.status),
+              _StatusChip(
+                status: cancelled
+                    ? ConsultationStatus.cancelled
+                    : consultation.status,
+              ),
               const SizedBox(width: SetflowSpacing.sm),
               Text(
                 '${DateFormat('yyyy.MM.dd').format(consultation.createdAt)} 신청',
@@ -2777,6 +2795,15 @@ class _ConsultationDetailScreenState extends State<ConsultationDetailScreen> {
               ),
             ],
           ),
+          if (canCancel) ...[
+            const SizedBox(height: SetflowSpacing.sm),
+            OutlinedButton(
+              key: const ValueKey('consultation-cancel'),
+              onPressed: () =>
+                  showConsultationCancelDialog(context, consultation.id),
+              child: const Text('상담 취소'),
+            ),
+          ],
           const SizedBox(height: SetflowSpacing.lg),
           SetflowCard(
             child: Column(
@@ -2866,7 +2893,9 @@ class _ConsultationDetailScreenState extends State<ConsultationDetailScreen> {
             ),
           ],
           const SizedBox(height: SetflowSpacing.lg),
-          if (consultation.status == ConsultationStatus.waiting)
+          if (cancelled)
+            const Text('취소된 상담이에요.')
+          else if (consultation.status == ConsultationStatus.waiting)
             const LoadingState(
               message: '트레이너가 상담 내용을 확인하고 있어요.\n답변이 등록되면 알려드릴게요.',
             )
@@ -3020,6 +3049,10 @@ class _StatusChip extends StatelessWidget {
       ConsultationStatus.waiting => ('답변 대기', context.setflowColors.orange),
       ConsultationStatus.answered => ('상담 완료', context.setflowColors.success),
       ConsultationStatus.coaching => ('코칭 중', context.setflowColors.info),
+      ConsultationStatus.cancelled => (
+        '상담 취소',
+        Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
