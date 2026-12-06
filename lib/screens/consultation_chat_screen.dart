@@ -362,6 +362,7 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
     return Scaffold(
       appBar: AppBar(
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        titleTextStyle: Theme.of(context).textTheme.titleLarge,
         actions: [
           if (!_denied &&
               !_cancelled &&
@@ -511,6 +512,7 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       itemCount: messages.length,
       itemBuilder: (context, index) {
+        final theme = Theme.of(context);
         final message = messages[index];
         final date = message.createdAt?.toLocal();
         final previousDate = index == 0
@@ -525,12 +527,14 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
             if (showDate)
               Padding(
                 padding: const EdgeInsets.symmetric(
-                  vertical: SetflowSpacing.md,
+                  vertical: SetflowSpacing.lg,
                 ),
                 child: Text(
                   '${date.year}년 ${date.month}월 ${date.day}일',
                   textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.labelSmall,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             _MessageBubble(
@@ -548,40 +552,66 @@ class _ChatPageState extends State<_ChatPage> with WidgetsBindingObserver {
     BuildContext context, {
     required int maxLines,
     required TextStyle? style,
-  }) => Padding(
-    key: const ValueKey('consultation-chat-composer'),
-    padding: SetflowInsets.bottomAction,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: TextField(
-            key: const ValueKey('consultation-chat-draft'),
-            controller: _draft,
-            enabled: _verified && !_sending,
-            minLines: 1,
-            maxLines: maxLines,
-            style: style,
-            maxLength: 4000,
-            keyboardType: TextInputType.multiline,
-            textInputAction: TextInputAction.newline,
-            decoration: const InputDecoration(
-              hintText: '메시지 입력',
-              counterText: '',
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    const corners = BorderRadius.all(Radius.circular(SetflowRadii.xl));
+    final border = OutlineInputBorder(
+      borderRadius: corners,
+      borderSide: BorderSide(color: colors.outlineVariant),
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: Padding(
+        key: const ValueKey('consultation-chat-composer'),
+        padding: SetflowInsets.bottomAction,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('consultation-chat-draft'),
+                controller: _draft,
+                enabled: _verified && !_sending,
+                minLines: 1,
+                maxLines: maxLines,
+                style: style,
+                maxLength: 4000,
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                decoration: InputDecoration(
+                  hintText: '메시지 입력',
+                  hintStyle: style?.copyWith(color: colors.onSurfaceVariant),
+                  counterText: '',
+                  fillColor: context.setflowColors.surfaceContainerLow,
+                  border: border,
+                  enabledBorder: border,
+                  focusedBorder: border.copyWith(
+                    borderSide: BorderSide(color: colors.secondary, width: 2),
+                  ),
+                ),
+              ),
             ),
-          ),
+            const SizedBox(width: SetflowSpacing.sm),
+            FilledButton(
+              key: const ValueKey('consultation-chat-send'),
+              onPressed: !_verified || _sending || _draft.text.trim().isEmpty
+                  ? null
+                  : _send,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: SetflowSpacing.lg,
+                ),
+                shape: const RoundedRectangleBorder(borderRadius: corners),
+              ),
+              child: Text(_sending ? '전송 중' : '전송'),
+            ),
+          ],
         ),
-        const SizedBox(width: SetflowSpacing.sm),
-        FilledButton(
-          key: const ValueKey('consultation-chat-send'),
-          onPressed: !_verified || _sending || _draft.text.trim().isEmpty
-              ? null
-              : _send,
-          child: Text(_sending ? '전송 중' : '전송'),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _MessageBubble extends StatelessWidget {
@@ -597,6 +627,12 @@ class _MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final metadataStyle = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    const corner = Radius.circular(SetflowRadii.lg);
+    const end = Radius.circular(SetflowRadii.xs);
     final date = message.createdAt?.toLocal();
     final time = date == null
         ? null
@@ -615,33 +651,36 @@ class _MessageBubble extends StatelessWidget {
                 : CrossAxisAlignment.start,
             children: [
               if (!mine) ...[
-                Text(senderName, style: theme.textTheme.labelMedium),
+                Text(senderName, style: metadataStyle),
                 const SizedBox(height: SetflowSpacing.xs),
               ],
               Container(
                 key: ValueKey('consultation-chat-bubble-${message.id}'),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: SetflowSpacing.md,
-                  vertical: SetflowSpacing.sm,
+                  horizontal: SetflowSpacing.md2,
+                  vertical: SetflowSpacing.sm2,
                 ),
                 decoration: BoxDecoration(
                   color: mine
-                      ? theme.colorScheme.primary
-                      : context.setflowColors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(SetflowRadii.md),
+                      ? context.setflowColors.brandSoft
+                      : context.setflowColors.surfaceContainer,
+                  borderRadius: BorderRadius.only(
+                    topLeft: corner,
+                    topRight: corner,
+                    bottomLeft: mine ? corner : end,
+                    bottomRight: mine ? end : corner,
+                  ),
                 ),
                 child: Text(
                   message.text,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: mine
-                        ? theme.colorScheme.onPrimary
-                        : theme.colorScheme.onSurface,
+                  style: theme.textTheme.bodyLarge?.copyWith(
+                    color: mine ? colors.onPrimaryContainer : colors.onSurface,
                   ),
                 ),
               ),
               if (time != null) ...[
                 const SizedBox(height: SetflowSpacing.xs),
-                Text(time, style: theme.textTheme.labelSmall),
+                Text(time, style: metadataStyle),
               ],
             ],
           ),

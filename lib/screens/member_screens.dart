@@ -4406,6 +4406,10 @@ class _CoachingScreenState extends State<CoachingScreen> {
     final isLoading = hasNoConsultations && state.memberConsultationsLoading;
     final loadFailed =
         hasNoConsultations && state.memberConsultationsError != null;
+    final showEmpty = !isLoading && !loadFailed && activeConsultations.isEmpty;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    const newConsultationKey = ValueKey('coaching-new-consultation-primary');
     final unknownStatusCount = state.usesLiveBusinessData
         ? state.memberConsultations
               .where(
@@ -4414,7 +4418,9 @@ class _CoachingScreenState extends State<CoachingScreen> {
               .length
         : 0;
     return Scaffold(
+      backgroundColor: colors.surfaceContainerLow,
       appBar: AppBar(
+        backgroundColor: colors.surfaceContainerLow,
         title: const Text('코칭'),
         actions: [
           if (state.usesLiveBusinessData &&
@@ -4436,25 +4442,30 @@ class _CoachingScreenState extends State<CoachingScreen> {
               MaterialPageRoute(builder: (_) => const CalendarScreen()),
             ),
           ),
-          const Divider(height: SetflowSpacing.section),
-          const SectionTitle('새 트레이너 찾기'),
+          const SizedBox(height: SetflowSpacing.section),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: SetflowSpacing.md,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  isLoading || loadFailed
+                      ? '진행 중 상담'
+                      : '진행 중 상담 ${activeConsultations.length}건',
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              if (!showEmpty)
+                TextButton(
+                  key: newConsultationKey,
+                  onPressed: () => _newConsult(context),
+                  child: const Text('새 상담 신청'),
+                ),
+            ],
+          ),
           const SizedBox(height: SetflowSpacing.sm),
-          const Text('새로운 트레이너를 찾고 싶다면 상담을 신청하세요.'),
-          const SizedBox(height: SetflowSpacing.md),
-          AppButton(
-            key: const ValueKey('coaching-new-consultation-primary'),
-            label: '새 상담 신청',
-            variant: AppButtonVariant.outlined,
-            icon: SetflowIcons.coaching,
-            onPressed: () => _newConsult(context),
-          ),
-          const SizedBox(height: SetflowSpacing.xxl),
-          SectionTitle(
-            isLoading || loadFailed
-                ? '진행 중 상담'
-                : '진행 중 상담 ${activeConsultations.length}건',
-          ),
-          const SizedBox(height: SetflowSpacing.sm2),
           if (isLoading)
             const LoadingState(
               key: ValueKey('coaching-active-loading'),
@@ -4468,80 +4479,40 @@ class _CoachingScreenState extends State<CoachingScreen> {
               message: '진행 중인 상담을 확인하지 못했어요.',
               onRetry: _refresh,
             )
-          else if (activeConsultations.isEmpty)
-            const EmptyState(
-              key: ValueKey('coaching-active-empty'),
-              icon: Icons.support_agent_rounded,
-              title: '진행 중인 상담이 없어요',
-              message: '운동 목표와 고민을 전문가에게 질문해보세요.',
+          else if (showEmpty)
+            SetflowCard(
+              key: const ValueKey('coaching-active-empty'),
+              color: colors.surface,
+              padding: const EdgeInsets.all(SetflowSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '운동하면서 궁금했던 점을 트레이너에게 물어보세요.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: SetflowSpacing.md),
+                  AppButton(
+                    key: newConsultationKey,
+                    label: '새 상담 신청',
+                    variant: AppButtonVariant.tonal,
+                    expanded: false,
+                    onPressed: () => _newConsult(context),
+                  ),
+                ],
+              ),
             )
           else
-            // 진행 중 상담은 읽고 들어가는 목록 — 카드가 아니라 헤어라인 줄.
-            for (final entry in activeConsultations)
-              InkWell(
+            for (final (index, entry) in activeConsultations.indexed)
+              _ActiveConsultationRow(
                 key: ValueKey(
                   'coaching-active-consultation-${entry.consultation.id}',
                 ),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ConsultationDetailScreen(
-                      consultation: entry.consultation,
-                    ),
-                  ),
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: SetflowSpacing.md,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: Theme.of(context).colorScheme.outlineVariant,
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  entry.consultation.trainerName,
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
-                                ),
-                                const SizedBox(height: SetflowSpacing.xxs),
-                                Text(
-                                  entry.consultation.specialty,
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          _MemberConsultationBadge(entry: entry),
-                        ],
-                      ),
-                      const SizedBox(height: SetflowSpacing.sm),
-                      Text(
-                        entry.cloud?.latestMessage?.text ??
-                            entry.consultation.question,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(height: 1.45),
-                      ),
-                    ],
-                  ),
-                ),
+                entry: entry,
+                first: index == 0,
+                last: index == activeConsultations.length - 1,
               ),
           if (state.usesLiveBusinessData &&
               state.memberConsultationsError != null &&
@@ -4554,7 +4525,7 @@ class _CoachingScreenState extends State<CoachingScreen> {
               child: Row(
                 children: [
                   Icon(
-                    Icons.sync_problem_rounded,
+                    SetflowIcons.cloudUnavailable,
                     color: Theme.of(context).colorScheme.onErrorContainer,
                   ),
                   const SizedBox(width: SetflowSpacing.sm),
@@ -4586,7 +4557,7 @@ class _CoachingScreenState extends State<CoachingScreen> {
               child: Row(
                 children: [
                   Icon(
-                    Icons.info_outline_rounded,
+                    SetflowIcons.openSource,
                     color: Theme.of(context).colorScheme.onErrorContainer,
                   ),
                   const SizedBox(width: SetflowSpacing.sm),
@@ -4606,47 +4577,111 @@ class _CoachingScreenState extends State<CoachingScreen> {
             ),
           ],
           const SizedBox(height: SetflowSpacing.xs),
-          OutlinedButton.icon(
+          ListTile(
             key: const ValueKey('coaching-consultation-history'),
-            onPressed: () => Navigator.of(context).push(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: SetflowSpacing.md,
+            ),
+            onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => const ConsultationHistoryScreen(),
               ),
             ),
-            icon: const Icon(Icons.history_rounded),
-            label: const Text('과거 상담 이력'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(54),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(SetflowRadii.lg),
-              ),
+            leading: const Icon(SetflowIcons.pastDays),
+            title: const Text('과거 상담 이력'),
+            titleTextStyle: theme.textTheme.bodyMedium,
+            trailing: const Icon(SetflowIcons.forward),
+          ),
+          const SizedBox(height: SetflowSpacing.section),
+          Text('코칭 보호 정책', style: theme.textTheme.labelLarge),
+          const SizedBox(height: SetflowSpacing.xs),
+          Text(
+            '운동 일지를 쓴 뒤 72시간 동안 피드백을 받지 못하면 중도 해지를 요청할 수 있어요.',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colors.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: SetflowSpacing.xxl2),
-          const SectionTitle('코칭 보호 정책'),
-          const SizedBox(height: SetflowSpacing.sm),
-          // 안내문은 카드가 아니라 조용한 본문이다.
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.shield_outlined,
-                size: 20,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: SetflowSpacing.md),
-              Expanded(
-                child: Text(
-                  '운동 일지 작성 후 72시간 안에 피드백을 받지 못하면 중도 해지 요청이 활성화됩니다.',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    height: 1.5,
+        ],
+      ),
+    );
+  }
+}
+
+class _ActiveConsultationRow extends StatelessWidget {
+  const _ActiveConsultationRow({
+    required this.entry,
+    required this.first,
+    required this.last,
+    super.key,
+  });
+
+  final _MemberConsultationEntry entry;
+  final bool first;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final consultation = entry.consultation;
+    const corner = Radius.circular(SetflowRadii.lg);
+    return Material(
+      color: colors.surface,
+      borderRadius: BorderRadius.vertical(
+        top: first ? corner : Radius.zero,
+        bottom: last ? corner : Radius.zero,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                ConsultationDetailScreen(consultation: consultation),
+          ),
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(SetflowSpacing.lg),
+          decoration: last
+              ? null
+              : BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: colors.outlineVariant),
                   ),
                 ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      consultation.trainerName,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (consultation.specialty.isNotEmpty)
+                      Text(
+                        consultation.specialty,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    const SizedBox(height: SetflowSpacing.sm),
+                    Text(
+                      entry.cloud?.latestMessage?.text ?? consultation.question,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    const SizedBox(height: SetflowSpacing.xs),
+                    _MemberConsultationBadge(entry: entry, plain: true),
+                  ],
+                ),
               ),
+              const SizedBox(width: SetflowSpacing.sm),
+              Icon(SetflowIcons.forward, color: colors.onSurfaceVariant),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -4910,9 +4945,10 @@ class _ConsultationHistoryCard extends StatelessWidget {
 }
 
 class _MemberConsultationBadge extends StatelessWidget {
-  const _MemberConsultationBadge({required this.entry});
+  const _MemberConsultationBadge({required this.entry, this.plain = false});
 
   final _MemberConsultationEntry entry;
+  final bool plain;
 
   @override
   Widget build(BuildContext context) {
@@ -4948,6 +4984,12 @@ class _MemberConsultationBadge extends StatelessWidget {
         ),
       },
     };
+    if (plain) {
+      return Text(
+        label,
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(

@@ -128,6 +128,10 @@ class _CoachingConnectionPanelState extends State<CoachingConnectionPanel>
         ? state.coachingConnections.where((item) => item.isActive).toList()
         : const [];
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final supportingStyle = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
     final loading = signedIn && state.memberCoachingConnectionsLoading;
     final failed = signedIn && state.memberCoachingConnectionsError != null;
     return Column(
@@ -142,6 +146,7 @@ class _CoachingConnectionPanelState extends State<CoachingConnectionPanel>
         if (_receivedRequests > 0) ...[
           SetflowCard(
             key: const ValueKey('coaching-received-requests'),
+            color: colors.surface,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -150,9 +155,14 @@ class _CoachingConnectionPanelState extends State<CoachingConnectionPanel>
                   style: theme.textTheme.titleMedium,
                 ),
                 const SizedBox(height: SetflowSpacing.xs),
-                const Text('트레이너와 공유할 내용을 확인하고 수락하거나 거절하세요.'),
-                const SizedBox(height: SetflowSpacing.sm),
-                FilledButton(onPressed: _manage, child: const Text('받은 요청 확인')),
+                Text('트레이너와 공유할 내용을 확인하고 수락하거나 거절하세요.', style: supportingStyle),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    onPressed: _manage,
+                    child: const Text('받은 요청 확인'),
+                  ),
+                ),
               ],
             ),
           ),
@@ -175,64 +185,89 @@ class _CoachingConnectionPanelState extends State<CoachingConnectionPanel>
             child: const Text('다시 확인'),
           ),
         ] else if (connections.isEmpty)
-          const Text('담당 트레이너에게 초대 링크를 받아 연결하세요. 새로운 상담 없이 바로 시작할 수 있어요.'),
-        for (final connection in connections) ...[
+          Text(
+            '담당 트레이너에게 초대 링크를 받아 연결하세요. 새로운 상담 없이 바로 시작할 수 있어요.',
+            style: supportingStyle,
+          ),
+        if (connections.isNotEmpty) ...[
           SetflowCard(
-            key: ValueKey('member-coaching-connection-${connection.id}'),
+            color: colors.surface,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  connection.trainerName,
-                  style: theme.textTheme.titleMedium,
+                for (final (index, connection) in connections.indexed) ...[
+                  if (index > 0) const Divider(height: SetflowSpacing.lg),
+                  Column(
+                    key: ValueKey(
+                      'member-coaching-connection-${connection.id}',
+                    ),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        connection.trainerName,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: SetflowSpacing.xs),
+                      Text(
+                        '수업 연결됨',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: context.setflowColors.success,
+                        ),
+                      ),
+                      if (connection.programName?.isNotEmpty ?? false)
+                        Text(connection.programName!),
+                      Text(
+                        '수업 기록 ${connection.sessionCount}회',
+                        style: supportingStyle,
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: SetflowSpacing.md),
+                FilledButton.icon(
+                  key: const ValueKey('coaching-connected-schedules'),
+                  onPressed: widget.onOpenSchedule,
+                  icon: const Icon(SetflowIcons.calendar),
+                  label: const Text('수업 일정 보기'),
                 ),
-                const SizedBox(height: SetflowSpacing.xs),
-                Text(
-                  '수업 연결됨',
-                  style: TextStyle(color: context.setflowColors.success),
-                ),
-                if (connection.programName?.isNotEmpty ?? false)
-                  Text(connection.programName!),
-                Text('수업 기록 ${connection.sessionCount}회'),
               ],
             ),
           ),
-          const SizedBox(height: SetflowSpacing.sm),
         ],
         const SizedBox(height: SetflowSpacing.md),
-        if (connections.isNotEmpty) ...[
-          FilledButton.icon(
-            key: const ValueKey('coaching-connected-schedules'),
-            onPressed: widget.onOpenSchedule,
-            icon: const Icon(SetflowIcons.calendar),
-            label: const Text('수업 일정 보기'),
+        SetflowCard(
+          color: colors.surface,
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              ListTile(
+                key: const ValueKey('coaching-connect-trainer'),
+                leading: const Icon(SetflowIcons.signIn),
+                title: Text(
+                  connections.isEmpty ? '트레이너 초대 링크 입력' : '트레이너 추가 연결',
+                ),
+                trailing: const Icon(SetflowIcons.forward),
+                onTap: _connect,
+              ),
+              const Divider(
+                height: SetflowSpacing.xxs,
+                indent: SetflowSpacing.lg,
+                endIndent: SetflowSpacing.lg,
+              ),
+              ListTile(
+                key: const ValueKey('coaching-record-sharing'),
+                leading: const Icon(SetflowIcons.shareInvite),
+                title: const Text('내 기록 공유·수정 승인'),
+                subtitle: Text(
+                  _requestsFailed
+                      ? '요청을 확인하지 못했어요. 눌러서 다시 확인하세요.'
+                      : '전체 운동 기록은 별도로 동의한 뒤 공유해요.',
+                ),
+                trailing: const Icon(SetflowIcons.forward),
+                onTap: _manage,
+              ),
+            ],
           ),
-          const SizedBox(height: SetflowSpacing.sm),
-          OutlinedButton.icon(
-            key: const ValueKey('coaching-connect-trainer'),
-            onPressed: _connect,
-            icon: const Icon(SetflowIcons.signIn),
-            label: const Text('트레이너 추가 연결'),
-          ),
-        ] else
-          FilledButton.icon(
-            key: const ValueKey('coaching-connect-trainer'),
-            onPressed: _connect,
-            icon: const Icon(SetflowIcons.signIn),
-            label: const Text('트레이너 초대 링크 입력'),
-          ),
-        const SizedBox(height: SetflowSpacing.md),
-        ListTile(
-          key: const ValueKey('coaching-record-sharing'),
-          contentPadding: EdgeInsets.zero,
-          title: const Text('내 기록 공유·수정 승인'),
-          subtitle: Text(
-            _requestsFailed
-                ? '요청을 확인하지 못했어요. 눌러서 다시 확인하세요.'
-                : '전체 운동 기록은 별도로 동의한 뒤 공유해요.',
-          ),
-          trailing: const Icon(SetflowIcons.forward),
-          onTap: _manage,
         ),
       ],
     );

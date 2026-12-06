@@ -139,6 +139,51 @@ void main() {
     },
   );
 
+  testWidgets('coaching actions and reply preview fit large text on a phone', (
+    tester,
+  ) async {
+    final replied = _consultation(
+      id: 'replied',
+      status: BusinessConsultationStatus.replied,
+      withAnswer: true,
+    );
+    final state = AppState(
+      businessRepository: _ConsultationRepository([replied]),
+    )..memberConsultations = [replied];
+    addTearDown(state.dispose);
+    await _pump(
+      tester,
+      state,
+      const CoachingScreen(),
+      size: const Size(320, 600),
+      textScale: 2,
+    );
+
+    final create = find.byKey(
+      const ValueKey('coaching-new-consultation-primary'),
+    );
+    await tester.scrollUntilVisible(create, 150);
+    await tester.pumpAndSettle();
+    expect(create.hitTestable(), findsOneWidget);
+
+    final reply = find.byKey(
+      const ValueKey('coaching-active-consultation-replied'),
+    );
+    await tester.scrollUntilVisible(reply, 150);
+    expect(
+      find.descendant(of: reply, matching: find.text('답변 도착')),
+      findsOneWidget,
+    );
+
+    final history = find.byKey(const ValueKey('coaching-consultation-history'));
+    await tester.scrollUntilVisible(history, 150);
+    await tester.pumpAndSettle();
+    await tester.tap(history);
+    await tester.pumpAndSettle();
+    expect(find.byType(ConsultationHistoryScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('consultation history renders loading then empty states', (
     tester,
   ) async {
@@ -292,13 +337,28 @@ void main() {
   );
 }
 
-Future<void> _pump(WidgetTester tester, AppState state, Widget screen) async {
-  await tester.binding.setSurfaceSize(const Size(480, 1000));
+Future<void> _pump(
+  WidgetTester tester,
+  AppState state,
+  Widget screen, {
+  Size size = const Size(480, 1000),
+  double textScale = 1,
+}) async {
+  await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   await tester.pumpWidget(
     AppScope(
       notifier: state,
-      child: MaterialApp(theme: SetflowTheme.light, home: screen),
+      child: MaterialApp(
+        theme: SetflowTheme.light,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: screen,
+      ),
     ),
   );
   await tester.pump();
