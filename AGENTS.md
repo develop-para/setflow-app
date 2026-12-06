@@ -302,7 +302,12 @@ if (!context.mounted) return;
 커밋 제목이 곧 테스터 릴리스 노트이고 노션 배포 기록의 본문이다 — 영어로 쓰면 팀원이 노션에서
 영어 목록을 읽게 된다("이건 왜 다 영어야"). 본문(왜 바꿨는지)도 한글. 인용은 원문 그대로.
 
-배포된 빌드는 노션 "셋플로우 배포 기록"에 한 줄씩 남는다. CI가 태그 직후 자동으로 남기고,
+**Android 테스트 배포의 기본은 Google Play 내부 테스트다.** `main`에 앱 코드를 푸시하거나 Actions에서
+`Build Android App Bundle`을 수동으로 실행하면 서명된 AAB를 만든다. 출시는 Play Console에서
+진행한다. 기존 Firebase APK 배포는 수동이다. 절차는 [Play 내부 테스트 안내](docs/android-play-testing.md)를 따른다.
+
+Firebase로 배포된 빌드는 노션 "셋플로우 배포 기록"에 한 줄씩 남는다. Firebase CI가 태그 직후 자동으로 기록한다.
+
 **"이번 배포 정리해줘 / 노션에 배포 내용 써줘"** 류의 요청을 받으면
 `.claude/skills/release-notion/SKILL.md`를 그대로 따를 것(Codex도 같은 문서다). 요지:
 `tool/notion_release_note.dart` **한 스크립트만** 노션에 쓴다 — 노션 MCP로 그 DB에 직접 페이지를

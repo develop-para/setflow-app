@@ -1,5 +1,7 @@
 # 버전 체계
 
+Google Play 내부 테스트용 AAB와 기존 Firebase 테스트용 APK는 같은 방식으로 빌드 번호를 계산합니다. 배포 절차는 [Play 내부 테스트 안내](android-play-testing.md)에서 확인할 수 있습니다.
+
 ## 두 개의 숫자
 
 Android 앱에는 성격이 다른 버전 값이 두 개 있습니다. 이 둘을 섞으면 "업로드는
@@ -28,9 +30,7 @@ CI가 붙는 순간 이 방식은 깨집니다 — 로컬에서 올린 번호와
 커밋 수는 어디서 계산하든 같은 값이 나오고 단조 증가하므로 이 문제가 없습니다.
 덤으로 versionCode만 보고 `git log`에서 정확한 커밋을 찾아갈 수 있습니다.
 
-**주의점.** 커밋을 하지 않으면 빌드 번호가 안 올라갑니다. 배포 스크립트가
-`dist/*` 태그와 비교해 "이미 배포된 번호"면 빌드 전에 중단시킵니다.
-히스토리를 rewrite(rebase/force push)해서 커밋 수가 줄어들면 CI가 에러로 막습니다.
+커밋을 추가해야 빌드 번호가 올라갑니다. Firebase 배포 도구는 `dist/*` 태그를 기준으로 배포한 번호를 확인합니다. Play에 올리기 전에는 Play Console에서 이미 올린 번들의 번호보다 큰지 확인합니다.
 
 ## versionName = pubspec의 x.y.z — 시맨틱 버저닝, 배포마다 올린다
 
@@ -45,17 +45,14 @@ CI가 붙는 순간 이 방식은 깨집니다 — 로컬에서 올린 번호와
 | MINOR | **기능이 포함된 배포 묶음** (`feat` 커밋이 하나라도 있으면) | 함께 운동 추가 |
 | PATCH | 버그 수정만 있는 배포 묶음 | 버튼 색 수정 |
 
-**모든 배포는 이전 배포와 versionName이 달라야 합니다.** "의미 있으면 올리세요"
-라는 예전 규칙은 기준이 없어서 1.0.0이 백 빌드 넘게 그대로였습니다 — 이제
-배포 스크립트와 CI가 마지막 `dist/*` 태그 시점의 pubspec과 비교해 같으면
-**빌드 전에 중단**시킵니다. 문서가 아니라 도구가 규칙을 지킵니다.
+**Firebase에 배포할 때는 이전 배포와 versionName이 달라야 합니다.** 로컬 배포 스크립트와 Firebase 워크플로는 마지막 `dist/*` 태그 시점의 pubspec과 버전을 비교합니다. Play AAB의 versionName도 빌드할 때 pubspec에서 읽습니다.
 
 스토어 정식 출시는 그 시점의 현재 버전으로 나갑니다 — 출시를 위해 번호를
 되돌리거나 맞추지 않습니다.
 
-## dist/* 태그 = 배포 이력
+## dist/* 태그 = Firebase 배포 이력
 
-배포가 성공하면 `dist/<versionCode>` 태그가 찍히고 origin에 푸시됩니다.
+Firebase 배포가 성공하면 `dist/<versionCode>` 태그가 찍히고 origin에 푸시됩니다.
 이 태그가 두 가지 역할을 합니다:
 
 1. **릴리스 노트의 시작점** — 다음 배포의 노트는 `dist/30..HEAD`의 커밋 제목들로
@@ -70,7 +67,7 @@ git show dist/30                              # 그 빌드가 정확히 어느 �
 git log dist/29..dist/30 --oneline            # 두 배포 사이 변경
 ```
 
-## 릴리스 노트
+## Firebase 릴리스 노트
 
 기본은 자동 생성입니다. 직접 쓰려면:
 
@@ -84,7 +81,7 @@ pwsh tool/distribute-android.ps1 -Notes "휴식 타이머 위젯 수정"
 
 ## 노션 배포 기록
 
-배포가 끝나면(태그가 찍힌 뒤) `tool/notion_release_note.dart`가 노션 **셋플로우 › 셋플로우 배포 기록**
+Firebase 배포가 끝나면(태그가 찍힌 뒤) `tool/notion_release_note.dart`가 노션 **셋플로우 › 셋플로우 배포 기록**
 데이터베이스에 한 줄을 남깁니다 — CI와 로컬 배포 스크립트 둘 다. 열: 버전·빌드·배포일·채널·
 **작업자(그 범위 커밋의 author)**·요약 작성(자동/Claude/Codex/사람)·커밋 범위·GitHub compare 링크.
 본문은 커밋 제목 목록이고, 사람이 읽을 요약은 에이전트 스킬(`.claude/skills/release-notion`)이
@@ -98,14 +95,11 @@ pwsh tool/distribute-android.ps1 -Notes "휴식 타이머 위젯 수정"
 ## 전체 흐름
 
 ```
-커밋 → main 푸시
-        │
-        ├─ GitHub Actions: analyze → test → 서명 빌드 → 서명 검증 → 업로드 → dist/N 태그 → 노션 기록
-        │                  (versionCode = 커밋 수, 노트 = dist/이전..HEAD)
-        │
-        └─ 또는 로컬: pwsh tool/distribute-android.ps1   ← 같은 공식, 같은 태그
+main에 앱 코드 푸시 또는 Build Android App Bundle 수동 실행
+  → 서명된 AAB → Play Console에서 내부 테스트 출시
+
+Distribute Android 수동 실행 또는 pwsh tool/distribute-android.ps1
+  → 서명된 APK → Firebase 업로드 → dist/N 태그 → 노션 기록
 ```
 
-둘 다 같은 규칙을 쓰므로 섞어 써도 번호가 충돌하지 않습니다.
-다만 로컬 배포 후에는 태그를 꼭 푸시해야 CI가 이력을 이어받습니다
-(스크립트가 자동으로 푸시하고, 실패하면 경고합니다).
+로컬에서 Firebase에 배포하면 스크립트가 태그를 푸시합니다. 다음 Firebase 배포는 그 태그부터 릴리스 노트를 만듭니다.

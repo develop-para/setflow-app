@@ -1,5 +1,7 @@
 # Android 테스트 배포 (Firebase App Distribution)
 
+셋플로우의 Android 테스트는 [Google Play 내부 테스트](android-play-testing.md)가 기본입니다. 이 문서는 기존 테스터에게 Firebase APK를 수동으로 배포할 때 사용합니다.
+
 Setflow의 백엔드는 Supabase입니다. Firebase는 푸시와 APK 테스트 배포에 사용합니다.
 테스터 빌드는 공식 App Distribution Android SDK로 앱 안에서 새 버전을 확인하고 설치합니다.
 화면은 `AppUpdateService` 포트만 사용하고 SDK 호출은 네이티브 어댑터에 격리합니다.
@@ -23,7 +25,7 @@ Setflow의 백엔드는 Supabase입니다. Firebase는 푸시와 APK 테스트 �
 연결 없이 확인할 수 있습니다. 새 버전이 있으면 현재 버전과 구분해 함께 표시합니다.
 자체 업데이트를 지원하지 않는 일반/스토어 빌드에서는 **앱 버전** 항목으로 확인합니다.
 
-CI와 `tool/distribute-android.ps1`은 `--dart-define=APP_DISTRIBUTION_UPDATES=true`를 전달합니다.
+Firebase 배포용 CI와 `tool/distribute-android.ps1`은 `--dart-define=APP_DISTRIBUTION_UPDATES=true`를 전달합니다.
 일반 `flutter build apk`/`appbundle`은 기본적으로 자체 업데이트 SDK를 포함하지 않습니다.
 **Google Play 빌드에는 이 플래그를 넣지 않습니다.** Flutter와 Gradle이 동일한 플래그를 읽어
 메뉴 노출과 SDK 포함 여부가 일치합니다.
@@ -94,21 +96,17 @@ Firebase 콘솔 → App Distribution → Testers & Groups에서 그룹을 만들
 ([android/app/build.gradle.kts](../android/app/build.gradle.kts)). 로컬
 `flutter run --release`는 계속 되지만, 배포 스크립트는 이 경우 빌드를 거부합니다.
 
-## 배포하기 — 자동 (기본)
+## 배포하기 · GitHub Actions
 
-**main에 푸시하면 GitHub Actions가 자동 배포합니다.**
-[.github/workflows/android-distribute.yml](../.github/workflows/android-distribute.yml)
+GitHub Actions에서 [Distribute Android](../.github/workflows/android-distribute.yml)를 열고 **Run workflow**로 실행합니다. 필요한 경우 릴리스 노트를 직접 입력합니다.
 
 ```
-main 푸시 → analyze → test → 서명 빌드 → 서명 검증 → 업로드 → dist/N 태그 푸시
+수동 실행 → analyze → test → 서명 빌드 → 서명 검증 → 업로드 → dist/N 태그 푸시
 ```
 
-- `.md`·`docs/`·`.fry/`만 바뀐 푸시는 러너를 쓰지 않고 건너뜁니다
-- 동시 실행은 `concurrency`로 직렬화됩니다 (태그 경합 방지)
-- Actions 탭에서 **Run workflow**로 수동 실행도 가능하고, 이때 릴리스 노트를
-  직접 입력할 수 있습니다
+태그 경합을 막기 위해 워크플로는 한 번에 하나씩 실행됩니다.
 
-버전 번호와 릴리스 노트가 어떻게 정해지는지는 [versioning.md](versioning.md) 참고.
+버전과 릴리스 노트는 [버전 체계](versioning.md)를 따릅니다.
 
 ### GitHub Secrets (서명용, 4개)
 

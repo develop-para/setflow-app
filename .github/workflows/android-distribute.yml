@@ -1,15 +1,7 @@
 name: Distribute Android
 
-# Every push to main builds a signed release APK and sends it to the Firebase
-# App Distribution tester group. Only these tester builds include in-app updates.
+# Legacy Firebase tester channel. Play bundles have a separate workflow.
 on:
-  push:
-    branches: [main]
-    # Doc-only pushes should not spend a runner or notify testers.
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - '.fry/**'
   workflow_dispatch:
     inputs:
       notes:

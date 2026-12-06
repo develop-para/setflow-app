@@ -1,0 +1,170 @@
+name: Build Android App Bundle
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - '.fry/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.44.7'
+  JAVA_VERSION: '17'
+  PLAY_BUNDLE_PATH: build/app/outputs/bundle/release/app-release.aab
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Analyze and test
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Resolve version
+        id: version
+        run: |
+          VERSION_NAME=$(grep -oP '^version:[ \t]*\K[0-9]+\.[0-9]+\.[0-9]+' pubspec.yaml)
+          BUILD_NUMBER=$(git rev-list --count HEAD)
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Restore upload key and read its certificate
+        id: upload_key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_PASSWORD" || -z "$KEY_ALIAS" ]]; then
+            echo "::error::The Android upload key secrets must all be configured."
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+          CERTIFICATE=$(keytool -exportcert -keystore android/app/upload-keystore.jks \
+            -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          echo "sha256=$CERTIFICATE" >> "$GITHUB_OUTPUT"
+
+      - name: Build Play App Bundle
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.number }}
+        run: |
+          flutter build appbundle --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Remove temporary signing files
+        if: always()
+        run: rm -f -- android/key.properties android/app/upload-keystore.jks
+
+      - name: Verify upload signature
+        env:
+          EXPECTED_SHA256: ${{ steps.upload_key.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          # jarsigner can exit zero for an unsigned archive or unsigned entries.
+          VERIFY_OUTPUT=$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify "$PLAY_BUNDLE_PATH")
+          if ! grep -Fxq 'jar verified.' <<< "$VERIFY_OUTPUT" || grep -Fiq 'unsigned entries' <<< "$VERIFY_OUTPUT"; then
+            echo "::error::The App Bundle is not fully signed."
+            exit 1
+          fi
+          SIGNER_SHA256=$(keytool -printcert -rfc -jarfile "$PLAY_BUNDLE_PATH" \
+            | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
+          if [[ "$SIGNER_SHA256" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::The App Bundle signer differs from the configured Android upload key."
+            exit 1
+          fi
+
+      - name: Validate bundle metadata
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          BUILD_NUMBER: ${{ steps.version.outputs.number }}
+          UPLOAD_CERT_SHA256: ${{ steps.upload_key.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
+          # Checksum from https://github.com/google/bundletool/releases/expanded_assets/1.18.2
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar' \
+            --output "$BUNDLETOOL"
+          printf '%s  %s\n' '378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584' "$BUNDLETOOL" | sha256sum --check
+          java -jar "$BUNDLETOOL" validate --bundle="$PLAY_BUNDLE_PATH"
+          BUNDLE_CONFIG=$(java -jar "$BUNDLETOOL" dump config --bundle="$PLAY_BUNDLE_PATH")
+          if ! grep -Fq 'PAGE_ALIGNMENT_16K' <<< "$BUNDLE_CONFIG"; then
+            echo "::error::The App Bundle does not request 16 KB native library alignment."
+            exit 1
+          fi
+          NATIVE_DIR="$RUNNER_TEMP/play-native"
+          unzip -q "$PLAY_BUNDLE_PATH" 'base/lib/*/*.so' -d "$NATIVE_DIR"
+          shopt -s nullglob
+          for library in "$NATIVE_DIR"/base/lib/{arm64-v8a,x86_64}/*.so; do
+            ALIGNMENTS=$(readelf -lW "$library" | awk '$1 == "LOAD" { print $NF }')
+            for alignment in $ALIGNMENTS; do
+              if (( alignment < 0x4000 )); then
+                echo "::error::Native library ${library##*/} has a segment aligned below 16 KB."
+                exit 1
+              fi
+            done
+          done
+          java -jar "$BUNDLETOOL" dump manifest --bundle="$PLAY_BUNDLE_PATH" > "$RUNNER_TEMP/play-manifest.xml"
+          python3 - "$RUNNER_TEMP/play-manifest.xml" "$VERSION_NAME" "$BUILD_NUMBER" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          manifest = ET.parse(sys.argv[1]).getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          if manifest.get("package") != "com.teampara.setflow":
+              sys.exit("Unexpected Android application ID.")
+          if (manifest.get(android + "versionName"), manifest.get(android + "versionCode")) != tuple(sys.argv[2:]):
+              sys.exit("The manifest version does not match the release version.")
+          if any(element.get(android + "name") == "android.permission.REQUEST_INSTALL_PACKAGES"
+                 for element in manifest.findall("uses-permission")):
+              sys.exit("The Play App Bundle includes the package-install permission.")
+          PY
+          {
+            echo "## Play App Bundle $VERSION_NAME ($BUILD_NUMBER)"
+            echo ""
+            printf 'Package: `com.teampara.setflow`\n'
+            printf 'Upload certificate SHA-256: `%s`\n' "$UPLOAD_CERT_SHA256"
+            echo ""
+            echo "Download the artifact and upload its AAB to the Play Console internal testing track."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save signed App Bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: setflow-play-${{ steps.version.outputs.name }}-${{ steps.version.outputs.number }}
+          path: ${{ env.PLAY_BUNDLE_PATH }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
