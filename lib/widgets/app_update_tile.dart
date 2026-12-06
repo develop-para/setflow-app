@@ -150,7 +150,7 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
                           : updates.install,
                       child: Text(
                         release != null
-                            ? '업데이트'
+                            ? '업데이트 설치'
                             : updates.needsSignIn
                             ? '계정 연결하고 확인'
                             : '새 버전 확인',

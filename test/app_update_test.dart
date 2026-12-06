@@ -255,9 +255,16 @@ void main() {
     expect(service.requests, [false, true]);
     expect(find.text(newRelease.notes!), findsOneWidget);
     expect(service.installs, 0);
-    await tester.tap(find.text('업데이트'));
-    await tester.pumpAndSettle();
+    final download = service.pendingInstall = Completer<void>();
+    await tester.tap(find.text('업데이트 설치'));
+    await tester.pump();
     expect(service.installs, 1);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.text('업데이트 설치'), findsNothing);
+
+    download.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('업데이트 설치'), findsOneWidget);
     expect(find.text('새 버전 1.21.0 (1234)'), findsOneWidget);
     expect(find.text('1.20.0 (1200)'), findsOneWidget);
   });

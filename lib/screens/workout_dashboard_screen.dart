@@ -7,6 +7,7 @@ import '../app_state.dart';
 import '../theme.dart';
 import '../theme/icons.dart';
 import '../widgets/common.dart';
+import '../widgets/exercise_muscle_map.dart';
 import 'workout_screens.dart';
 
 enum _ExerciseOrder {
@@ -26,10 +27,224 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  final _search = TextEditingController();
   WorkoutStatsPeriod _period = WorkoutStatsPeriod.all;
   _ExerciseOrder _order = _ExerciseOrder.recent;
-  String? _muscle;
+  _DailyMetric _metric = _DailyMetric.sets;
+
+  void _openExercises(String? muscle) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _ExercisePerformanceScreen(
+          muscle: muscle,
+          initialPeriod: _period,
+          initialOrder: _order,
+          onOrderChanged: (order) => _order = order,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = AppScope.of(context);
+    final today = state.dateOnly(DateTime.now());
+    final all = state.workoutAnalytics;
+    final data = all.inPeriod(_period, today);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('운동 대시보드')),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          key: const PageStorageKey('workout-dashboard'),
+          padding: SetflowInsets.pageList,
+          children: [
+            _PeriodPicker(
+              value: _period,
+              onChanged: (value) => setState(() => _period = value),
+            ),
+            const SizedBox(height: SetflowSpacing.lg),
+            _DashboardOverview(
+              data: data,
+              unit: state.weightUnit,
+              metric: _metric,
+              onMetricChanged: (value) => setState(() => _metric = value),
+            ),
+            const SizedBox(height: SetflowSpacing.section),
+            Semantics(
+              header: true,
+              child: Text('운동별 성과', style: theme.textTheme.headlineLarge),
+            ),
+            const SizedBox(height: SetflowSpacing.md),
+            if (all.exercises.isEmpty) ...[
+              Text('아직 완료한 운동이 없어요', style: theme.textTheme.titleMedium),
+              const SizedBox(height: SetflowSpacing.sm),
+              const _Hint('세트를 완료하면 중량·횟수·시간이 여기에 쌓여요.'),
+              const SizedBox(height: SetflowSpacing.lg),
+              FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => DailyWorkoutScreen(date: today),
+                  ),
+                ),
+                child: const Text('운동 기록하기'),
+              ),
+            ] else
+              _PerformanceCategories(
+                recorded: all.exercises,
+                inPeriod: data.exercises,
+                onSelected: _openExercises,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PerformanceCategories extends StatelessWidget {
+  const _PerformanceCategories({
+    required this.recorded,
+    required this.inPeriod,
+    required this.onSelected,
+  });
+
+  final List<ExerciseKpiSummary> recorded;
+  final List<ExerciseKpiSummary> inPeriod;
+  final ValueChanged<String?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    const commonMuscles = ['가슴', '등', '어깨', '하체', '팔', '복근', '유산소', '기타'];
+    final remaining = recorded.map((item) => item.template.muscle).toSet();
+    final categories = [
+      null,
+      for (final muscle in commonMuscles)
+        if (remaining.remove(muscle)) muscle,
+      ...(remaining.toList()..sort()),
+    ];
+    final counts = <String, int>{};
+    for (final item in inPeriod) {
+      counts.update(
+        item.template.muscle,
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useGrid =
+            constraints.maxWidth >= 320 &&
+            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+        final width = useGrid
+            ? (constraints.maxWidth - SetflowSpacing.md) / 2
+            : constraints.maxWidth;
+        return Wrap(
+          spacing: SetflowSpacing.md,
+          runSpacing: SetflowSpacing.md,
+          children: [
+            for (final muscle in categories)
+              SizedBox(
+                width: width,
+                child: _PerformanceCategoryCard(
+                  key: ValueKey('dashboard-category-${muscle ?? 'all'}'),
+                  category: muscle ?? '전체',
+                  count: muscle == null ? inPeriod.length : counts[muscle] ?? 0,
+                  onTap: () => onSelected(muscle),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _PerformanceCategoryCard extends StatelessWidget {
+  const _PerformanceCategoryCard({
+    required this.category,
+    required this.count,
+    required this.onTap,
+    super.key,
+  });
+
+  final String category;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = category == '전체'
+        ? context.setflowColors.orange
+        : muscleColorOf(context, category);
+    return Semantics(
+      button: true,
+      child: Material(
+        color: color.withValues(alpha: .11),
+        borderRadius: BorderRadius.circular(SetflowRadii.lg),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(SetflowSpacing.lg),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(category, style: theme.textTheme.headlineMedium),
+                      const SizedBox(height: SetflowSpacing.xs),
+                      Text(
+                        '$count개 종목',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: SetflowSpacing.xs),
+                ExerciseMuscleMap.forCategory(
+                  category: category,
+                  size: SetflowSpacing.page,
+                  decorative: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExercisePerformanceScreen extends StatefulWidget {
+  const _ExercisePerformanceScreen({
+    required this.muscle,
+    required this.initialPeriod,
+    required this.initialOrder,
+    required this.onOrderChanged,
+  });
+
+  final String? muscle;
+  final WorkoutStatsPeriod initialPeriod;
+  final _ExerciseOrder initialOrder;
+  final ValueChanged<_ExerciseOrder> onOrderChanged;
+
+  @override
+  State<_ExercisePerformanceScreen> createState() =>
+      _ExercisePerformanceScreenState();
+}
+
+class _ExercisePerformanceScreenState
+    extends State<_ExercisePerformanceScreen> {
+  final _search = TextEditingController();
+  late WorkoutStatsPeriod _period = widget.initialPeriod;
+  late _ExerciseOrder _order = widget.initialOrder;
 
   @override
   void dispose() {
@@ -37,26 +252,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.dispose();
   }
 
-  void _reset() => setState(() {
-    _search.clear();
-    _period = WorkoutStatsPeriod.all;
-    _muscle = null;
-  });
-
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final today = state.dateOnly(DateTime.now());
-    final all = state.workoutAnalytics;
-    final data = all.inPeriod(_period, today);
-    final muscles =
-        all.exercises.map((item) => item.template.muscle).toSet().toList()
-          ..sort();
+    final data = state.workoutAnalytics.inPeriod(_period, DateTime.now());
+    final muscle = widget.muscle;
     final visible =
         data.exercises
             .where(
               (item) =>
-                  (_muscle == null || item.template.muscle == _muscle) &&
+                  (muscle == null || item.template.muscle == muscle) &&
                   item.template.matchesCatalogQuery(_search.text),
             )
             .toList()
@@ -72,11 +277,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           });
 
     return Scaffold(
-      appBar: AppBar(title: const Text('운동 대시보드')),
+      appBar: AppBar(title: Text('${muscle ?? '전체'} 운동 성과')),
       body: SafeArea(
         top: false,
         child: CustomScrollView(
-          key: const PageStorageKey('workout-dashboard'),
+          key: PageStorageKey('exercise-performance-$muscle'),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
             SliverPadding(
@@ -90,89 +295,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       onChanged: (value) => setState(() => _period = value),
                     ),
                     const SizedBox(height: SetflowSpacing.lg),
-                    _DashboardOverview(data: data, unit: state.weightUnit),
-                    const SizedBox(height: SetflowSpacing.section),
-                    const SectionTitle('운동별 성과'),
-                    const SizedBox(height: SetflowSpacing.xs),
-                    const _Hint('완료한 모든 종목을 모았어요. 운동을 누르면 변화와 기록을 볼 수 있어요.'),
-                    if (all.exercises.isNotEmpty) ...[
-                      const SizedBox(height: SetflowSpacing.lg),
-                      TextField(
-                        key: const ValueKey('dashboard-search'),
-                        controller: _search,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: '운동 이름, 부위, 기구 검색',
-                          prefixIcon: const Icon(SetflowIcons.exerciseSearch),
-                          suffixIcon: _search.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: '검색어 지우기',
-                                  onPressed: () =>
-                                      setState(() => _search.clear()),
-                                  icon: const Icon(SetflowIcons.close),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: SetflowSpacing.sm),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            ChoiceChip(
-                              label: const Text('전체 부위'),
-                              selected: _muscle == null,
-                              onSelected: (_) => setState(() => _muscle = null),
-                            ),
-                            for (final muscle in muscles) ...[
-                              const SizedBox(width: SetflowSpacing.sm),
-                              ChoiceChip(
-                                label: Text(muscle),
-                                selected: _muscle == muscle,
-                                onSelected: (_) =>
-                                    setState(() => _muscle = muscle),
+                    TextField(
+                      key: const ValueKey('dashboard-search'),
+                      controller: _search,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: '운동 이름, 부위, 기구 검색',
+                        prefixIcon: const Icon(SetflowIcons.exerciseSearch),
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '검색어 지우기',
+                                onPressed: () =>
+                                    setState(() => _search.clear()),
+                                icon: const Icon(SetflowIcons.close),
                               ),
-                            ],
+                      ),
+                    ),
+                    const SizedBox(height: SetflowSpacing.sm),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: SetflowSpacing.md,
+                      children: [
+                        Text(
+                          '${visible.length}개 종목',
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                        PopupMenuButton<_ExerciseOrder>(
+                          tooltip: '운동 정렬',
+                          initialValue: _order,
+                          onSelected: (value) {
+                            setState(() => _order = value);
+                            widget.onOrderChanged(value);
+                          },
+                          itemBuilder: (_) => [
+                            for (final order in _ExerciseOrder.values)
+                              PopupMenuItem(
+                                value: order,
+                                child: Text(order.label),
+                              ),
                           ],
-                        ),
-                      ),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: SetflowSpacing.md,
-                        children: [
-                          Text(
-                            '${visible.length}개 종목',
-                            style: Theme.of(context).textTheme.labelLarge,
-                          ),
-                          PopupMenuButton<_ExerciseOrder>(
-                            tooltip: '운동 정렬',
-                            initialValue: _order,
-                            onSelected: (value) =>
-                                setState(() => _order = value),
-                            itemBuilder: (_) => [
-                              for (final order in _ExerciseOrder.values)
-                                PopupMenuItem(
-                                  value: order,
-                                  child: Text(order.label),
-                                ),
-                            ],
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: SetflowSpacing.md,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(_order.label),
-                                  const Icon(SetflowIcons.expand),
-                                ],
-                              ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: SetflowSpacing.md,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(_order.label),
+                                const Icon(SetflowIcons.expand),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -185,32 +363,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        all.exercises.isEmpty
-                            ? '아직 완료한 운동이 없어요'
-                            : '이 조건에 맞는 기록이 없어요',
+                        '이 조건에 맞는 기록이 없어요',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: SetflowSpacing.sm),
-                      _Hint(
-                        all.exercises.isEmpty
-                            ? '세트를 완료하면 중량·횟수·시간이 여기에 쌓여요.'
-                            : '기간이나 검색 조건을 바꾸면 다른 기록을 볼 수 있어요.',
-                      ),
+                      const _Hint('기간이나 검색 조건을 바꾸면 다른 기록을 볼 수 있어요.'),
                       const SizedBox(height: SetflowSpacing.lg),
-                      if (all.exercises.isEmpty)
-                        FilledButton(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => DailyWorkoutScreen(date: today),
-                            ),
-                          ),
-                          child: const Text('운동 기록하기'),
-                        )
-                      else
-                        OutlinedButton(
-                          onPressed: _reset,
-                          child: const Text('전체 기록 보기'),
-                        ),
+                      OutlinedButton(
+                        onPressed: () => setState(() {
+                          _search.clear();
+                          _period = WorkoutStatsPeriod.all;
+                        }),
+                        child: const Text('전체 기록 보기'),
+                      ),
                     ],
                   ),
                 ),
@@ -253,38 +418,100 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
+enum _DailyMetric {
+  sets('일별 완료 세트'),
+  volume('일별 근력 볼륨'),
+  cardio('일별 유산소 시간');
+
+  const _DailyMetric(this.label);
+
+  final String label;
+
+  double value(WorkoutDayStats day) => switch (this) {
+    sets => day.completedSets.toDouble(),
+    volume => day.volume,
+    cardio => day.cardioSeconds.toDouble(),
+  };
+
+  String format(double value, String unit) => switch (this) {
+    sets => '${_number(value)}세트',
+    volume => _metricValue(value, ExerciseKpi.volume, unit),
+    cardio => _duration(value.round()),
+  };
+}
+
 class _DashboardOverview extends StatelessWidget {
-  const _DashboardOverview({required this.data, required this.unit});
+  const _DashboardOverview({
+    required this.data,
+    required this.unit,
+    required this.metric,
+    required this.onMetricChanged,
+  });
   final WorkoutAnalytics data;
   final String unit;
+  final _DailyMetric metric;
+  final ValueChanged<_DailyMetric> onMetricChanged;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _KpiGrid(
-        items: [
-          ('운동한 날', '${data.workoutDays}일'),
-          ('기록한 종목', '${data.exercises.length}개'),
-          ('완료 세트', '${data.completedSets}세트'),
-          if (data.exercises.any((item) => item.template.usesWeight))
-            ('근력 볼륨', '${_number(data.volume)} $unit·회')
-          else if (data.cardioSeconds > 0)
-            ('유산소 시간', _duration(data.cardioSeconds)),
+  Widget build(BuildContext context) {
+    final hasWeights = data.exercises.any((item) => item.template.usesWeight);
+    final cardioSeconds = data.cardioSeconds;
+    final points = switch (metric) {
+      _DailyMetric.volume when !hasWeights => <_TrendPoint>[],
+      _DailyMetric.cardio when cardioSeconds == 0 => <_TrendPoint>[],
+      _ => [
+        for (final day in data.days) (date: day.date, value: metric.value(day)),
+      ],
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _KpiGrid(
+          items: [
+            ('운동한 날', '${data.workoutDays}일'),
+            ('기록한 종목', '${data.exercises.length}개'),
+            ('완료 세트', '${data.completedSets}세트'),
+            if (hasWeights)
+              ('근력 볼륨', '${_number(data.volume)} $unit·회')
+            else if (cardioSeconds > 0)
+              ('유산소 시간', _duration(cardioSeconds)),
+          ],
+        ),
+        if (cardioSeconds > 0 && hasWeights) ...[
+          const SizedBox(height: SetflowSpacing.md),
+          Text(
+            '유산소 ${_duration(cardioSeconds)}',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
         ],
-      ),
-      if (data.cardioSeconds > 0 &&
-          data.exercises.any((item) => item.template.usesWeight)) ...[
-        const SizedBox(height: SetflowSpacing.md),
-        Text(
-          '유산소 ${_duration(data.cardioSeconds)}',
-          style: Theme.of(context).textTheme.bodyMedium,
+        const SizedBox(height: SetflowSpacing.sm),
+        const _Hint('선택한 기간의 완료 기록 기준'),
+        const SizedBox(height: SetflowSpacing.section),
+        const SectionTitle('일별 운동 추이'),
+        const SizedBox(height: SetflowSpacing.sm),
+        Wrap(
+          spacing: SetflowSpacing.sm,
+          runSpacing: SetflowSpacing.xs,
+          children: [
+            for (final option in _DailyMetric.values)
+              ChoiceChip(
+                key: ValueKey('dashboard-trend-${option.name}'),
+                label: Text(option.label),
+                selected: metric == option,
+                onSelected: (_) => onMetricChanged(option),
+              ),
+          ],
+        ),
+        if (points.isNotEmpty) const _Hint('운동 기록이 있는 날만 표시해요.'),
+        _RecordTrend(
+          points: points,
+          label: '${metric.label} 추이',
+          format: (value) => metric.format(value, unit),
+          chartKey: const ValueKey('dashboard-trend-chart'),
         ),
       ],
-      const SizedBox(height: SetflowSpacing.sm),
-      const _Hint('선택한 기간의 완료 기록 기준'),
-    ],
-  );
+    );
+  }
 }
 
 class _ExerciseKpiRow extends StatelessWidget {
@@ -324,7 +551,7 @@ class _ExerciseKpiRow extends StatelessWidget {
                   Expanded(
                     child: Text(
                       template.name,
-                      style: theme.textTheme.titleMedium,
+                      style: theme.textTheme.headlineMedium,
                     ),
                   ),
                   const SizedBox(width: SetflowSpacing.sm),
@@ -332,8 +559,11 @@ class _ExerciseKpiRow extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: SetflowSpacing.xs),
-              _Hint(
+              Text(
                 '${template.muscle} · 최근 ${DateFormat('yyyy.MM.dd').format(summary.lastDate)}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: SetflowSpacing.md),
               Wrap(
@@ -530,7 +760,9 @@ List<(String, String)> _detailKpis(ExerciseKpiSummary summary, String unit) {
   ];
 }
 
-class _KpiTrend extends StatefulWidget {
+typedef _TrendPoint = ({DateTime date, double value});
+
+class _KpiTrend extends StatelessWidget {
   const _KpiTrend({
     required this.days,
     required this.metric,
@@ -542,41 +774,64 @@ class _KpiTrend extends StatefulWidget {
   final String unit;
 
   @override
-  State<_KpiTrend> createState() => _KpiTrendState();
+  Widget build(BuildContext context) => _RecordTrend(
+    points: [
+      for (final day in days)
+        if (day.value(metric) case final double value)
+          (date: day.date, value: value),
+    ],
+    label: '${metric.label} 변화',
+    format: (value) => _metricValue(value, metric, unit),
+    chartKey: const ValueKey('exercise-kpi-chart'),
+  );
 }
 
-class _KpiTrendState extends State<_KpiTrend> {
-  int? _selection;
+class _RecordTrend extends StatefulWidget {
+  const _RecordTrend({
+    required this.points,
+    required this.label,
+    required this.format,
+    required this.chartKey,
+  });
+
+  final List<_TrendPoint> points;
+  final String label;
+  final String Function(double) format;
+  final Key chartKey;
+
+  @override
+  State<_RecordTrend> createState() => _RecordTrendState();
+}
+
+class _RecordTrendState extends State<_RecordTrend> {
+  DateTime? _selectedDate;
 
   @override
   Widget build(BuildContext context) {
-    final points = widget.days
-        .where((day) => day.value(widget.metric) != null)
-        .toList();
+    final points = widget.points;
     if (points.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: SetflowSpacing.xxl),
         child: Text('이 지표를 계산할 기록이 없어요.'),
       );
     }
-    final index = (_selection ?? points.length - 1).clamp(0, points.length - 1);
+    final selectedIndex = points.indexWhere(
+      (point) => point.date == _selectedDate,
+    );
+    final index = selectedIndex < 0 ? points.length - 1 : selectedIndex;
     final selected = points[index];
-    final value = selected.value(widget.metric)!;
-    final change = index == 0
-        ? null
-        : value - points[index - 1].value(widget.metric)!;
+    final value = selected.value;
+    final change = index == 0 ? null : value - points[index - 1].value;
     final theme = Theme.of(context);
     final offsets = _pointPositions(points);
-    void select(int next) =>
-        setState(() => _selection = next.clamp(0, points.length - 1));
+    void select(int next) => setState(() => _selectedDate = points[next].date);
+    String describe(_TrendPoint point) =>
+        '${DateFormat('yyyy년 M월 d일').format(point.date)}, ${widget.format(point.value)}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: SetflowSpacing.md),
-        Text(
-          _metricValue(value, widget.metric, widget.unit),
-          style: theme.textTheme.headlineMedium,
-        ),
+        Text(widget.format(value), style: theme.textTheme.headlineMedium),
         _Hint(
           change == null
               ? (points.length == 1
@@ -586,31 +841,25 @@ class _KpiTrendState extends State<_KpiTrend> {
                     ? '+'
                     : change < 0
                     ? '−'
-                    : ''}${_metricValue(change.abs(), widget.metric, widget.unit)}',
+                    : ''}${widget.format(change.abs())}',
         ),
         const SizedBox(height: SetflowSpacing.lg),
         LayoutBuilder(
           builder: (context, constraints) => Semantics(
             container: true,
-            label: '${widget.metric.label} 변화',
-            value:
-                '${DateFormat('yyyy년 M월 d일').format(selected.date)}, '
-                '${_metricValue(value, widget.metric, widget.unit)}',
+            label: widget.label,
+            value: describe(selected),
             increasedValue: index < points.length - 1
-                ? '${DateFormat('yyyy년 M월 d일').format(points[index + 1].date)}, '
-                      '${_metricValue(points[index + 1].value(widget.metric), widget.metric, widget.unit)}'
+                ? describe(points[index + 1])
                 : null,
-            decreasedValue: index > 0
-                ? '${DateFormat('yyyy년 M월 d일').format(points[index - 1].date)}, '
-                      '${_metricValue(points[index - 1].value(widget.metric), widget.metric, widget.unit)}'
-                : null,
+            decreasedValue: index > 0 ? describe(points[index - 1]) : null,
             slider: points.length > 1,
             onIncrease: index < points.length - 1
                 ? () => select(index + 1)
                 : null,
             onDecrease: index > 0 ? () => select(index - 1) : null,
             child: GestureDetector(
-              key: const ValueKey('exercise-kpi-chart'),
+              key: widget.chartKey,
               behavior: HitTestBehavior.opaque,
               onTapDown: (details) {
                 final fraction =
@@ -631,9 +880,7 @@ class _KpiTrendState extends State<_KpiTrend> {
                 width: double.infinity,
                 child: CustomPaint(
                   painter: _TrendPainter(
-                    values: points
-                        .map((day) => day.value(widget.metric)!)
-                        .toList(),
+                    values: points.map((point) => point.value).toList(),
                     positions: offsets,
                     selected: index,
                     line: context.setflowColors.brandDeep,
@@ -688,7 +935,7 @@ class _KpiTrendState extends State<_KpiTrend> {
   }
 }
 
-List<double> _pointPositions(List<ExerciseDayStats> days) {
+List<double> _pointPositions(List<_TrendPoint> days) {
   if (days.length == 1) return [.5];
   final first = days.first.date.millisecondsSinceEpoch;
   final span = days.last.date.millisecondsSinceEpoch - first;
@@ -903,11 +1150,11 @@ class _InlineKpi extends StatelessWidget {
     children: [
       Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        style: Theme.of(context).textTheme.labelLarge?.copyWith(
           color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
-      Text(value, style: Theme.of(context).textTheme.titleSmall),
+      Text(value, style: Theme.of(context).textTheme.titleLarge),
     ],
   );
 }

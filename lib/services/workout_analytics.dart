@@ -174,6 +174,13 @@ class ExerciseKpiSummary {
         ];
 }
 
+typedef WorkoutDayStats = ({
+  DateTime date,
+  int completedSets,
+  double volume,
+  int cardioSeconds,
+});
+
 class WorkoutAnalytics {
   WorkoutAnalytics(List<ExerciseKpiSummary> exercises)
     : exercises = List.unmodifiable(exercises);
@@ -190,6 +197,23 @@ class WorkoutAnalytics {
   int get cardioSeconds => exercises
       .where((item) => item.template.isCardio)
       .fold(0, (sum, item) => sum + item.durationSeconds);
+
+  /// Actual workout dates, with all exercises on each date combined.
+  List<WorkoutDayStats> get days {
+    final byDate = <DateTime, WorkoutDayStats>{};
+    for (final day in exercises.expand((exercise) => exercise.days)) {
+      final previous = byDate[day.date];
+      byDate[day.date] = (
+        date: day.date,
+        completedSets: (previous?.completedSets ?? 0) + day.completedSets,
+        volume: (previous?.volume ?? 0) + day.volume,
+        cardioSeconds:
+            (previous?.cardioSeconds ?? 0) +
+            (day.template.isCardio ? day.durationSeconds : 0),
+      );
+    }
+    return byDate.values.toList()..sort((a, b) => a.date.compareTo(b.date));
+  }
 
   WorkoutAnalytics inPeriod(WorkoutStatsPeriod period, DateTime today) {
     final start = period.start(today);

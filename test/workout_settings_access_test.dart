@@ -235,6 +235,10 @@ void main() {
         await _tap(tester, find.byTooltip('세트 수 늘리기'));
         await _tap(tester, find.byTooltip('횟수 늘리기'));
         await _tap(tester, find.byTooltip('휴식 늘리기'));
+        final rir = find.byKey(const ValueKey('set-defaults-rir'));
+        await _tap(tester, rir);
+        expect(tester.widget<SwitchListTile>(rir).value, isTrue);
+        expect(state.useRir, isFalse);
         expect(state.defaultSetCount, 2);
         expect(state.defaultRepCount, 8);
         expect(state.restDefaultSeconds, 90);
@@ -243,6 +247,7 @@ void main() {
         expect(state.defaultSetCount, 2);
         expect(state.defaultRepCount, 8);
         expect(state.restDefaultSeconds, 90);
+        expect(state.useRir, isFalse);
 
         await _openMenuItem(tester, 'daily-set-defaults');
         await _tap(tester, find.byTooltip('세트 수 늘리기'));

@@ -113,14 +113,97 @@ void main() {
     return state;
   }
 
-  Future<void> reveal(WidgetTester tester, Finder finder) async {
+  Future<void> reveal(
+    WidgetTester tester,
+    Finder finder, {
+    double delta = 260,
+  }) async {
     await tester.scrollUntilVisible(
       finder,
-      260,
+      delta,
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
   }
+
+  Future<void> openCategory(
+    WidgetTester tester, [
+    String category = 'all',
+  ]) async {
+    final card = find.byKey(ValueKey('dashboard-category-$category'));
+    await reveal(tester, card);
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('daily trend switches metrics and uses the selected period', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      await pump(
+        tester,
+        seed: (state) {
+          record(state, press, ago: 40, weight: 50);
+          record(state, press, weight: 80);
+          record(state, run, seconds: 600);
+          record(state, press, weight: 300, completed: false);
+        },
+      );
+      final chart = find.byKey(const ValueKey('dashboard-trend-chart'));
+      await reveal(tester, chart);
+      expect(find.bySemanticsLabel('일별 완료 세트 추이'), findsOneWidget);
+      expect(find.text('2세트'), findsOneWidget);
+      expect(find.text('직전 기록 대비 +1세트'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dashboard-trend-volume')));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('일별 근력 볼륨 추이'), findsOneWidget);
+      expect(find.text('640 kg·회'), findsOneWidget);
+      await reveal(tester, find.byTooltip('이전 기록'));
+      await tester.tap(find.byTooltip('이전 기록'));
+      await tester.pumpAndSettle();
+      expect(find.text('400 kg·회'), findsOneWidget);
+
+      final cardio = find.byKey(const ValueKey('dashboard-trend-cardio'));
+      await tester.ensureVisible(cardio);
+      await tester.tap(cardio);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('일별 유산소 시간 추이'), findsOneWidget);
+      expect(find.text('0초'), findsOneWidget);
+
+      final month = find.byKey(const ValueKey('stats-period-month'));
+      await reveal(tester, month, delta: -260);
+      await tester.tap(month);
+      await tester.pumpAndSettle();
+      await reveal(tester, chart);
+      expect(find.text('10분'), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (widget) => widget is IconButton && widget.tooltip == '이전 기록',
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('daily volume has an empty state for cardio-only workouts', (
+    tester,
+  ) async {
+    await pump(tester, seed: (state) => record(state, run, seconds: 600));
+    final volume = find.byKey(const ValueKey('dashboard-trend-volume'));
+    await reveal(tester, volume);
+    await tester.tap(volume);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('dashboard-trend-chart')), findsNothing);
+    expect(find.text('이 지표를 계산할 기록이 없어요.'), findsOneWidget);
+  });
 
   testWidgets('guests can start logging from an honest empty dashboard', (
     tester,
@@ -167,6 +250,9 @@ void main() {
           );
         },
       );
+      expect(find.byKey(const ValueKey('dashboard-search')), findsNothing);
+      expect(find.byKey(const ValueKey('exercise-kpi-my-press')), findsNothing);
+      await openCategory(tester);
       expect(find.text('5개 종목'), findsOneWidget);
       for (final template in [press, oldRow, pushup, plank, run]) {
         await tester.enterText(
@@ -202,6 +288,7 @@ void main() {
           record(state, pushup, ago: 2, weight: 0);
         },
       );
+      await openCategory(tester);
       await tester.tap(find.byTooltip('운동 정렬'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('많이 한 순').last);
@@ -215,8 +302,9 @@ void main() {
         tester.widget(rows.first).key,
         const ValueKey('exercise-kpi-old-row'),
       );
-      await tester.tap(find.widgetWithText(ChoiceChip, '가슴'));
+      await tester.pageBack();
       await tester.pumpAndSettle();
+      await openCategory(tester, '가슴');
       expect(find.text('2개 종목'), findsOneWidget);
       expect(find.byKey(const ValueKey('exercise-kpi-old-row')), findsNothing);
       await tester.enterText(
@@ -226,7 +314,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1개 종목'), findsOneWidget);
       await tester.tap(find.byTooltip('검색어 지우기'));
-      await tester.tap(find.widgetWithText(ChoiceChip, '전체 부위'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await openCategory(tester);
       await tester.enterText(
         find.byKey(const ValueKey('dashboard-search')),
         '로우',
@@ -260,6 +350,7 @@ void main() {
             record(state, press, weight: 80);
           },
         );
+        await openCategory(tester);
         await tester.enterText(
           find.byKey(const ValueKey('dashboard-search')),
           '프레스',
@@ -355,6 +446,7 @@ void main() {
           }
         },
       );
+      await openCategory(tester, '등');
       await reveal(
         tester,
         find.byKey(const ValueKey('exercise-kpi-exercise-27')),
@@ -383,6 +475,7 @@ void main() {
             record(state, run, seconds: 2100, km: 5);
           },
         );
+        await openCategory(tester, '가슴');
         await reveal(
           tester,
           find.byKey(const ValueKey('exercise-kpi-my-press')),

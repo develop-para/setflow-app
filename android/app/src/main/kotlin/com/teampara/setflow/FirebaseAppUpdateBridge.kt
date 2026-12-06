@@ -39,8 +39,9 @@ class FirebaseAppUpdateBridge : MethodChannel.MethodCallHandler {
                     }
                 }
                 "install" -> {
-                    // SDK가 다운로드 진행 알림과 설치 확인 화면을 담당한다.
-                    sdk.updateIfNewReleaseAvailable()
+                    // The in-app button already confirms the update. Start the
+                    // download directly and let Android handle installation.
+                    sdk.updateApp()
                         .addOnSuccessListener {
                             busy = false
                             result.success(null)

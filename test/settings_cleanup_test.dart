@@ -240,10 +240,12 @@ void main() {
       expect(sets.last.rir, isNull);
     });
 
-    testWidgets('스위치가 실제로 세트 행의 RIR을 켠다', (tester) async {
-      // 이 스위치는 오래도록 값만 저장하고 아무것도 켜지 않았다.
+    testWidgets('set defaults controls RIR input and preserves saved values', (
+      tester,
+    ) async {
       final date = DateTime(2026, 11, 1);
-      final state = AppState();
+      final repository = MemoryAppRepository();
+      final state = AppState(repository: repository);
       await state.initialize();
       addTearDown(state.dispose);
       state.addExercise(date, state.exercises.first);
@@ -260,26 +262,56 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('inline-set-rir-1-3')),
-        findsNothing,
-        reason: '꺼져 있으면 행이 늘어날 이유가 없다',
-      );
+      final input = find.byKey(const ValueKey('inline-set-rir-1-3'));
+      final toggle = find.byKey(const ValueKey('set-defaults-rir'));
+      final apply = find.byKey(const ValueKey('set-defaults-apply'));
+      Future<void> openSetDefaults() async {
+        await tester.tap(find.byTooltip('기록 메뉴'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('daily-set-defaults')));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(toggle);
+      }
 
-      state.setUseRir(true);
+      expect(input, findsNothing);
+      await openSetDefaults();
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('inline-set-rir-1-3')), findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      expect(input, findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('inline-set-rir-1-3')));
+      await tester.tap(input);
       await tester.pumpAndSettle();
       final set = state.sessions[date]!.exercises.single.sets.first;
       expect(set.rir, 3);
 
       // 같은 칩을 다시 누르면 해제된다 — 잘못 누른 것을 되돌릴 길.
-      await tester.tap(find.byKey(const ValueKey('inline-set-rir-1-3')));
+      await tester.tap(input);
       await tester.pumpAndSettle();
       expect(set.rir, isNull);
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(input);
+      await tester.pumpAndSettle();
+      await state.flushPersistence();
+      expect(repository.snapshot!.useRir, isTrue);
+      expect(repository.snapshot!.defaultSetCount, isNull);
+      expect(repository.snapshot!.defaultRepCount, isNull);
+
+      await openSetDefaults();
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      await state.flushPersistence();
+      expect(input, findsNothing);
+      expect(repository.snapshot!.useRir, isFalse);
+      final savedSet =
+          repository.snapshot!.sessions[date]!.exercises.single.sets.first;
+      expect(savedSet.rir, 3);
     });
   });
 

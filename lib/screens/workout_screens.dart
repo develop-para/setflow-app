@@ -2290,8 +2290,7 @@ class _InlineSetRow extends StatefulWidget {
   /// null이면 "기록 안 함"으로 되돌린다. 0은 값이다 — 실패 직전까지 갔다는 뜻.
   final ValueChanged<int?> onRirChanged;
 
-  /// 설정 > 운동 기록 환경설정의 'RIR 입력 필드'. 꺼 둔 사람에게는 행이 늘어날
-  /// 이유가 없으므로 아예 그리지 않는다.
+  /// 세트 기본값에서 RIR 기록을 켰을 때만 입력 칸을 보여준다.
   final bool showRir;
 
   /// 이 종목이 세트를 무엇으로 재는가 — 무게 다이얼을 그릴지 말지가 여기서
@@ -5180,9 +5179,12 @@ void _showExerciseHistory(
 /// 정확하다. 숫자는 타이핑하지 않는다: 스텝퍼만 있다.
 void _showSetDefaultsSheet(BuildContext context) {
   final state = AppScope.of(context);
-  var sets = state.defaultSetCount ?? 3;
-  var reps = state.defaultRepCount ?? 10;
+  final initialSets = state.defaultSetCount ?? 3;
+  final initialReps = state.defaultRepCount ?? 10;
+  var sets = initialSets;
+  var reps = initialReps;
   var rest = state.restDefaultSeconds;
+  var useRir = state.useRir;
   showSetflowSheet<void>(
     context,
     isScrollControlled: true,
@@ -5233,13 +5235,29 @@ void _showSetDefaultsSheet(BuildContext context) {
                     ? () => setSheetState(() => rest += 15)
                     : null,
               ),
+              SwitchListTile(
+                key: const ValueKey('set-defaults-rir'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('RIR 기록'),
+                subtitle: const Text('세트가 끝났을 때 몇 회 더 할 수 있었는지 기록해요.'),
+                value: useRir,
+                onChanged: (value) => setSheetState(() => useRir = value),
+              ),
               const SizedBox(height: SetflowSpacing.lg),
               AppButton(
                 key: const ValueKey('set-defaults-apply'),
                 label: '적용',
                 onPressed: () {
-                  state.setDefaultSetPlan(sets: sets, reps: reps);
-                  state.setRestDefaultSeconds(rest);
+                  if (sets != initialSets || reps != initialReps) {
+                    state.setDefaultSetPlan(
+                      sets: sets == initialSets ? state.defaultSetCount : sets,
+                      reps: reps == initialReps ? state.defaultRepCount : reps,
+                    );
+                  }
+                  if (rest != state.restDefaultSeconds) {
+                    state.setRestDefaultSeconds(rest);
+                  }
+                  if (useRir != state.useRir) state.setUseRir(useRir);
                   Navigator.of(sheetContext).pop();
                 },
               ),

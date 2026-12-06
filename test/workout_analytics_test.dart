@@ -96,6 +96,9 @@ void main() {
       expect(data.completedSets, 4);
       expect(data.volume, 1000);
       expect(data.cardioSeconds, 600);
+      expect(data.days, [
+        (date: today, completedSets: 4, volume: 1000.0, cardioSeconds: 600),
+      ]);
       expect(data.exercises.first.best(ExerciseKpi.estimatedMax), isNull);
       expect(data.exercises.first.best(ExerciseKpi.weight), 50);
       expect(data.exercises.first.totalReps, 20);
@@ -137,6 +140,9 @@ void main() {
     expect(press.days.last.completedSets, 2);
     expect(press.days.last.value(ExerciseKpi.weight), 70);
     expect(press.totalVolume, 1480);
+    expect(data.days.map((day) => day.completedSets), [1, 3]);
+    expect(data.days.map((day) => day.volume), [440, 1040]);
+    expect(data.inPeriod(WorkoutStatsPeriod.week, today).days.last.date, today);
     expect(
       data.workoutDays,
       2,
