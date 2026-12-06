@@ -34,6 +34,36 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
+      - name: Verify the Play upload key
+        id: upload_key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          EXPECTED_SHA256=$(printf '%s' "$PLAY_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Set PLAY_UPLOAD_CERT_SHA256 to the Play Console upload key certificate's SHA-256 fingerprint."
+            exit 1
+          fi
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_PASSWORD" || -z "$KEY_ALIAS" ]]; then
+            echo "::error::The PLAY_UPLOAD_* signing secrets must all be configured."
+            exit 1
+          fi
+          TEMP_KEYSTORE=$(mktemp "$RUNNER_TEMP/play-upload-key.XXXXXX")
+          trap 'rm -f -- "$TEMP_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$TEMP_KEYSTORE"
+          CERTIFICATE=$(keytool -exportcert -keystore "$TEMP_KEYSTORE" \
+            -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          if [[ "$CERTIFICATE" != "$EXPECTED_SHA256" ]]; then
+            echo "::error::The keystore certificate does not match the Play Console upload key."
+            exit 1
+          fi
+          echo "sha256=$EXPECTED_SHA256" >> "$GITHUB_OUTPUT"
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -55,26 +85,18 @@ jobs:
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
 
-      - name: Restore upload key and read its certificate
-        id: upload_key
+      - name: Restore Play signing files
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_PASSWORD" || -z "$KEY_ALIAS" ]]; then
-            echo "::error::The Android upload key secrets must all be configured."
-            exit 1
-          fi
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
-          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/app/play-upload-keystore.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=play-upload-keystore.jks\n' \
             "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
-          CERTIFICATE=$(keytool -exportcert -keystore android/app/upload-keystore.jks \
-            -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          echo "sha256=$CERTIFICATE" >> "$GITHUB_OUTPUT"
 
       - name: Build Play App Bundle
         env:
@@ -85,7 +107,7 @@ jobs:
 
       - name: Remove temporary signing files
         if: always()
-        run: rm -f -- android/key.properties android/app/upload-keystore.jks
+        run: rm -f -- android/key.properties android/app/play-upload-keystore.jks
 
       - name: Verify upload signature
         env:
@@ -101,7 +123,7 @@ jobs:
           SIGNER_SHA256=$(keytool -printcert -rfc -jarfile "$PLAY_BUNDLE_PATH" \
             | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
           if [[ "$SIGNER_SHA256" != "$EXPECTED_SHA256" ]]; then
-            echo "::error::The App Bundle signer differs from the configured Android upload key."
+            echo "::error::The App Bundle signer differs from the Play Console upload key."
             exit 1
           fi
 

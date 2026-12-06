@@ -2,6 +2,8 @@
 
 셋플로우 Android 테스트의 기본 배포 채널은 Google Play 내부 테스트입니다. 테스터는 초대 링크로 참여한 뒤 Play 스토어에서 앱을 설치하고 업데이트합니다.
 
+##
+
 ## 서명된 App Bundle 받기
 
 1. 앱 코드가 `main`에 올라가면 GitHub Actions의 [Build Android App Bundle](../.github/workflows/android-play-bundle.yml)이 실행됩니다. 직접 빌드하려면 Actions에서 같은 워크플로를 열고 `main`을 선택해 **Run workflow**를 누릅니다.
