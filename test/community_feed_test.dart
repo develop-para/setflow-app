@@ -105,7 +105,7 @@ void main() {
     },
   );
 
-  testWidgets('photos fill three square columns with saved information', (
+  testWidgets('photos fill three square columns with accessible descriptions', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -131,6 +131,7 @@ void main() {
     expect(left.height / left.width, closeTo(1, 0.01));
     expect(find.text('운동 이야기 new'), findsNothing);
     expect(find.text('작성자 new'), findsNothing);
+    expect(find.text('오늘 운동'), findsNothing);
     expect(_photo('text'), findsNothing);
     expect(
       tester

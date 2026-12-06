@@ -9,7 +9,6 @@ import '../app_state.dart';
 import '../data/business_repository.dart';
 import '../data/community_repository.dart';
 import '../services/auth_service.dart';
-import '../services/community_photo_renderer.dart';
 import '../services/post_media_picker.dart';
 import '../theme.dart';
 import '../theme/icons.dart';
@@ -123,14 +122,9 @@ class _RoutineCreateSheetState extends State<RoutineCreateSheet> {
 }
 
 class SocialPostComposerScreen extends StatefulWidget {
-  const SocialPostComposerScreen({
-    this.mediaPicker,
-    this.photoRenderer,
-    super.key,
-  });
+  const SocialPostComposerScreen({this.mediaPicker, super.key});
 
   final PostMediaPicker? mediaPicker;
-  final CommunityPhotoRenderer? photoRenderer;
 
   @override
   State<SocialPostComposerScreen> createState() =>
@@ -141,26 +135,20 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
   final formKey = GlobalKey<FormState>();
   final contentController = TextEditingController();
   late final PostMediaPicker mediaPicker;
-  late final CommunityPhotoRenderer photoRenderer;
   late final String? composerUserId;
   int? composerAccountVersion;
   int mediaRequest = 0;
-  late DateTime photoTimestamp;
   CommunityPostMedia? selectedMedia;
   bool includeWorkout = true;
   bool isSubmitting = false;
   bool isSelectingMedia = false;
   String visualKey = 'strength';
-  final overlays = <String>{'날짜', '시간', '완료 루틴'};
 
   @override
   void initState() {
     super.initState();
     mediaPicker = widget.mediaPicker ?? ImagePickerPostMediaPicker();
-    photoRenderer =
-        widget.photoRenderer ?? const CanvasCommunityPhotoRenderer();
     composerUserId = Auth.instance.currentUser?.id;
-    photoTimestamp = DateTime.now();
     WidgetsBinding.instance.addPostFrameCallback((_) => _recoverLostMedia());
   }
 
@@ -189,31 +177,13 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
         : contentController.text.trim();
     final attachWorkout = includeWorkout;
     final workoutMetric = attachWorkout ? state.todayWorkoutMetric : null;
-    final style = visualKey;
-    final sourceMedia = selectedMedia;
-    final photoOverlay = _photoOverlay(state, workoutMetric: workoutMetric);
-    final activeOverlays = overlays
-        .where((item) => item != '완료 루틴' || attachWorkout)
-        .toList(growable: false);
     setState(() => isSubmitting = true);
     try {
-      final media = sourceMedia == null || photoOverlay.isEmpty
-          ? sourceMedia
-          : await photoRenderer.render(
-              media: sourceMedia,
-              overlay: photoOverlay,
-            );
-      if (!mounted) return;
-      if (!_sameAccount(state)) {
-        AppSnackbar.error(context, '로그인 계정이 바뀌었어요. 글쓰기를 다시 열어주세요.');
-        return;
-      }
       await state.addCommunityPost(
         content: content,
         includeWorkout: attachWorkout,
-        visualKey: style,
-        media: media,
-        activeOverlays: activeOverlays,
+        visualKey: visualKey,
+        media: selectedMedia,
         workoutMetricSnapshot: workoutMetric,
       );
       if (!mounted || !_sameAccount(state)) return;
@@ -236,26 +206,6 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
       composerAccountVersion == state.communityFeedAccountVersion &&
       composerUserId == Auth.instance.currentUser?.id;
 
-  CommunityPhotoOverlay _photoOverlay(
-    AppState state, {
-    String? workoutMetric,
-  }) => CommunityPhotoOverlay(
-    dateText: overlays.contains('날짜')
-        ? '${photoTimestamp.month}월 ${photoTimestamp.day}일'
-        : null,
-    timeText: overlays.contains('시간')
-        ? DateFormat('HH:mm').format(photoTimestamp)
-        : null,
-    workoutText: includeWorkout && overlays.contains('완료 루틴')
-        ? workoutMetric ?? state.todayWorkoutMetric
-        : null,
-  );
-
-  void _selectMedia(CommunityPostMedia media) => setState(() {
-    selectedMedia = media;
-    photoTimestamp = DateTime.now();
-  });
-
   Future<void> _recoverLostMedia() async {
     if (!mounted) return;
     final request = mediaRequest;
@@ -269,7 +219,7 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
           !_sameAccount(state)) {
         return;
       }
-      if (media != null) _selectMedia(media);
+      if (media != null) setState(() => selectedMedia = media);
     } catch (error) {
       if (mounted && request == mediaRequest && _sameAccount(state)) {
         AppSnackbar.error(context, _mediaErrorMessage(error));
@@ -284,7 +234,9 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
     setState(() => isSelectingMedia = true);
     try {
       final media = await mediaPicker.pick(source);
-      if (media != null && mounted && _sameAccount(state)) _selectMedia(media);
+      if (media != null && mounted && _sameAccount(state)) {
+        setState(() => selectedMedia = media);
+      }
     } catch (error) {
       if (mounted && _sameAccount(state)) {
         AppSnackbar.error(context, _mediaErrorMessage(error));
@@ -368,13 +320,19 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
               media: selectedMedia,
               isLoading: isSelectingMedia,
               visualKey: visualKey,
-              overlay: _photoOverlay(state),
               onCamera: busy ? null : () => _pickMedia(PostMediaSource.camera),
               onGallery: busy
                   ? null
                   : () => _pickMedia(PostMediaSource.gallery),
-              onChange: busy ? null : _showMediaOptions,
             ),
+            if (selectedMedia != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: busy ? null : _showMediaOptions,
+                  child: const Text('사진 변경'),
+                ),
+              ),
             const SizedBox(height: SetflowSpacing.xl),
             const SectionTitle('사진 스타일'),
             const SizedBox(height: SetflowSpacing.sm),
@@ -400,28 +358,6 @@ class _SocialPostComposerScreenState extends State<SocialPostComposerScreen> {
               onSelectionChanged: busy
                   ? null
                   : (value) => setState(() => visualKey = value.single),
-            ),
-            const SizedBox(height: SetflowSpacing.xl),
-            const SectionTitle('오버레이'),
-            const SizedBox(height: SetflowSpacing.sm),
-            Wrap(
-              spacing: SetflowSpacing.sm,
-              runSpacing: SetflowSpacing.sm,
-              children: ['날짜', '시간', '완료 루틴']
-                  .map(
-                    (item) => FilterChip(
-                      label: Text(item),
-                      selected: overlays.contains(item),
-                      onSelected: busy
-                          ? null
-                          : (selected) => setState(
-                              () => selected
-                                  ? overlays.add(item)
-                                  : overlays.remove(item),
-                            ),
-                    ),
-                  )
-                  .toList(),
             ),
             const SizedBox(height: SetflowSpacing.xl),
             AppTextField(
@@ -494,19 +430,15 @@ class _WorkoutVisualPreview extends StatelessWidget {
     required this.media,
     required this.isLoading,
     required this.visualKey,
-    required this.overlay,
     required this.onCamera,
     required this.onGallery,
-    required this.onChange,
   });
 
   final CommunityPostMedia? media;
   final bool isLoading;
   final String visualKey;
-  final CommunityPhotoOverlay overlay;
   final VoidCallback? onCamera;
   final VoidCallback? onGallery;
-  final VoidCallback? onChange;
 
   @override
   Widget build(BuildContext context) {
@@ -569,57 +501,22 @@ class _WorkoutVisualPreview extends StatelessWidget {
       aspectRatio: 1,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(SetflowRadii.lg),
-        child: Material(
-          color: Colors.white,
-          child: InkWell(
-            onTap: onChange,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Image.memory(
-                  media!.bytes,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => ColoredBox(
-                    color: color.withValues(alpha: .18),
-                    child: Center(child: Icon(icon, size: 124, color: color)),
-                  ),
+        child: ColoredBox(
+          color: context.setflowColors.surfaceContainer,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.memory(
+                media!.bytes,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => ColoredBox(
+                  color: color.withValues(alpha: .18),
+                  child: Center(child: Icon(icon, size: 124, color: color)),
                 ),
-                Semantics(
-                  label: [
-                    overlay.dateText,
-                    overlay.timeText,
-                    overlay.workoutText,
-                  ].whereType<String>().join(', '),
-                  child: CustomPaint(
-                    painter: CommunityPhotoOverlayPainter(overlay),
-                  ),
-                ),
-                Center(
-                  child: isLoading
-                      ? const CircularProgressIndicator()
-                      : Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: SetflowSpacing.md,
-                            vertical: SetflowSpacing.sm,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(
-                              SetflowRadii.md,
-                            ),
-                          ),
-                          child: const Text(
-                            '사진 변경',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                ),
-              ],
-            ),
+              ),
+              if (isLoading) const Center(child: CircularProgressIndicator()),
+            ],
           ),
         ),
       ),

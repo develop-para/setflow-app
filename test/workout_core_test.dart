@@ -464,8 +464,12 @@ void main() {
     (tester) async {
       final state = AppState();
       await state.initialize();
-      final historyDate = DateTime(2026, 10, 1);
-      final targetDate = DateTime(2026, 10, 5);
+      final targetDate = state.dateOnly(DateTime.now());
+      final historyDate = DateTime(
+        targetDate.year,
+        targetDate.month,
+        targetDate.day - 4,
+      );
       state.setMemberProfile(goals: const ['근력 향상']);
       state.addExercise(historyDate, state.exercises.first);
       for (final set in state.sessions[historyDate]!.exercises.single.sets) {
@@ -1413,7 +1417,9 @@ void main() {
     expect(sets.every((set) => !set.completed), isTrue);
   });
 
-  testWidgets('rest timer stays above a pushed workout route', (tester) async {
+  testWidgets('rest keeps running across routes without an in-app timer', (
+    tester,
+  ) async {
     await tester.binding.setSurfaceSize(const Size(432, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final repository = MemoryAppRepository(
@@ -1435,7 +1441,9 @@ void main() {
     final state = AppScope.of(homeContext);
     state.startRestTimer(90);
     await tester.pump();
-    expect(find.text('휴식 중'), findsOneWidget);
+    final restSession = state.restSessionId;
+    expect(state.restRemaining, greaterThan(0));
+    expect(find.text('휴식 중'), findsNothing);
 
     Navigator.of(homeContext).push(
       MaterialPageRoute(
@@ -1444,7 +1452,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(DailyWorkoutScreen), findsOneWidget);
-    expect(find.text('휴식 중'), findsOneWidget);
+    expect(state.restSessionId, restSession);
+    expect(state.restRemaining, greaterThan(0));
+    expect(find.text('휴식 중'), findsNothing);
 
     state.cancelRestTimer();
   });

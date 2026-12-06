@@ -1491,7 +1491,7 @@ class AppState extends ChangeNotifier {
   String? gender;
   bool precisionRecommendationPrompted = false;
 
-  /// 지금 쉬는 이유. 휴식 바가 "무엇을 하다 쉬는지"를 말할 수 있게 한다.
+  /// 앱 밖 타이머와 운동 복귀에 쓰는 세트 정보.
   ///
   /// 타이머만 있으면 남은 시간밖에 못 보여준다. 몇 세트가 남았고 다음이 무엇인지는
   /// 세트를 마친 그 순간에만 알 수 있어서, 그때 찍어 [startRestTimer]에 넘긴다.
@@ -8477,7 +8477,7 @@ class AppState extends ChangeNotifier {
   );
 
   /// 휴식을 새로 시작한다. [focus]는 "무엇을 하다 쉬는지" — 세트 완료가 아닌
-  /// 시작(함께 방의 공유 휴식)은 비워서 지난 세트 얘기가 바에 남지 않게 한다.
+  /// 시작(함께 방의 공유 휴식)은 비워서 지난 세트와 섞이지 않게 한다.
   /// 이미 가는 휴식을 늘리는 건 [extendRestTimer]다.
   void startRestTimer(int seconds, {RestFocus? focus, DateTime? endsAt}) {
     if (_disposed) return;
@@ -8531,9 +8531,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 알림 창에 적을 "지금 어디쯤인지". 휴식 바([GlobalRestTimerOverlay])가
-  /// 답하는 것과 같은 질문이다. 방금 마친 세트를 모르면 null이고 네이티브가
-  /// 기본 문구를 쓴다.
+  /// 기기 알림에 표시할 운동 정보. 공유 휴식처럼 세트 정보가 없으면
+  /// 기기의 기본 문구를 쓴다.
   String? get restTimerDetail {
     final focus = restFocus;
     if (focus == null) return null;

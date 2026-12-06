@@ -868,19 +868,6 @@ class _SetflowAppState extends State<SetflowApp> with WidgetsBindingObserver {
                         ),
                       ),
                     ),
-                  if (state.restRemaining > 0)
-                    Positioned.fill(
-                      child: FloatingRestTimer(
-                        sessionId: state.restSessionId,
-                        seconds: state.restRemaining,
-                        totalSeconds: state.restDefaultSeconds,
-                        exerciseName: state.restFocus?.exerciseName,
-                        setsLeft: state.restFocus?.setsLeft ?? 0,
-                        nextExercise: state.restFocus?.nextExercise,
-                        onAddTime: state.extendRestTimer,
-                        onCancel: state.cancelRestTimer,
-                      ),
-                    ),
                   // Last child: the portal hold must cover the shell, the nav bar
                   // and any pushed route while the swap happens underneath.
                   if (state.isPortalSwitching)

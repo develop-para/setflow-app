@@ -33,45 +33,60 @@ void main() {
     });
   }
 
-  testWidgets('each photo uses its saved workout and local posting time', (
+  testWidgets('photos have no visible labels even with saved overlays', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
-    final first = _post('first', metric: '12세트 · 4.2k kg·회');
+    final first = _post(
+      'first',
+      metric: '12세트 · 4.2k kg·회',
+      activeOverlays: const ['날짜', '시간', '완료 루틴'],
+    );
     final second = _post('second', metric: '32분 유산소');
     final state = await _mount(tester, [first, second]);
     expect(state.todayWorkoutMetric, '오늘 운동 기록');
-    expect(_workoutText(tester, 'first'), first.metric);
-    expect(_workoutText(tester, 'second'), second.metric);
-    final dateText = tester
-        .widget<Text>(find.byKey(const ValueKey('community-photo-date-first')))
-        .data!;
-    final localTime = first.createdAt.toLocal();
-    expect(dateText, contains('게시'));
-    expect(dateText, contains(DateFormat('MM.dd').format(localTime)));
-    expect(dateText, contains(DateFormat('HH:mm').format(localTime)));
-    final label = tester.getSemantics(_photo('first')).label;
-    expect(label, contains(first.author));
-    expect(label, contains(first.metric));
-    expect(label, contains('게시'));
-    expect(label, contains('상세 보기'));
+    for (final post in [first, second]) {
+      final photo = _photo(post.id);
+      expect(
+        find.descendant(of: photo, matching: find.byType(Image)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: photo, matching: find.byType(Text)),
+        findsNothing,
+      );
+      final label = tester.getSemantics(photo).label;
+      final localTime = DateFormat(
+        'yyyy년 M월 d일 HH:mm',
+      ).format(post.createdAt.toLocal());
+      expect(label, contains(post.author));
+      expect(label, contains(post.metric));
+      expect(label, contains('게시 $localTime'));
+      expect(label, contains('상세 보기'));
+    }
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });
 
-  testWidgets('missing and generic workout summaries never invent a record', (
-    tester,
-  ) async {
-    await _mount(tester, [
-      _post('daily', metric: '일상 기록'),
-      _post('empty', metric: '  '),
-      _post('generic', metric: '오늘 운동 기록'),
-    ]);
-    expect(_workoutText(tester, 'daily'), '운동 기록 미첨부');
-    expect(_workoutText(tester, 'empty'), '운동 기록 미첨부');
-    expect(_workoutText(tester, 'generic'), '첨부된 운동 수치 없음');
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'photo semantics describe missing and generic workout summaries',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _mount(tester, [
+        _post('daily', metric: '일상 기록'),
+        _post('empty', metric: '  '),
+        _post('generic', metric: '오늘 운동 기록'),
+      ]);
+      expect(tester.getSemantics(_photo('daily')).label, contains('운동 기록 미첨부'));
+      expect(tester.getSemantics(_photo('empty')).label, contains('운동 기록 미첨부'));
+      expect(
+        tester.getSemantics(_photo('generic')).label,
+        contains('첨부된 운동 수치 없음'),
+      );
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
 
   for (final dark in [false, true]) {
     testWidgets(
@@ -86,13 +101,8 @@ void main() {
           scale: 2,
           dark: dark,
         );
-        expect(_workoutText(tester, 'long'), metric);
         expect(tester.getSemantics(_photo('long')).label, contains(metric));
-        final summary = find.byKey(
-          const ValueKey('community-photo-workout-long'),
-        );
-        final scaler = MediaQuery.textScalerOf(tester.element(summary));
-        expect(scaler.scale(11), inInclusiveRange(11, 12.100001));
+        expect(find.text(metric), findsNothing);
         expect(tester.takeException(), isNull);
         await tester.tap(_photo('long'));
         await tester.pumpAndSettle();
@@ -113,15 +123,11 @@ void main() {
 
 Finder _photo(String id) => find.byKey(ValueKey('community-photo-$id'));
 
-String? _workoutText(WidgetTester tester, String id) => tester
-    .widget<Text>(find.byKey(ValueKey('community-photo-workout-$id')))
-    .data
-    ?.replaceAll('\n', ' · ');
-
 CommunityPost _post(
   String id, {
   String metric = '8세트 · 1.2k kg·회',
   DateTime? createdAt,
+  List<String> activeOverlays = const [],
 }) => CommunityPost(
   id: id,
   author: '작성자 $id',
@@ -131,6 +137,7 @@ CommunityPost _post(
   visualKey: 'strength',
   color: SetflowColors.teal,
   imageUrl: 'https://example.com/photo-$id.jpg',
+  activeOverlays: activeOverlays,
 );
 
 List<CommunityPost> _posts() => [
