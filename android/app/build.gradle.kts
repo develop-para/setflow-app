@@ -9,9 +9,8 @@ plugins {
 }
 
 // Signing material lives outside version control (android/key.properties is
-// gitignored). When it is missing — CI without secrets, a fresh clone — the
-// release build falls back to the debug key so `flutter run --release` still
-// works locally instead of failing the configuration phase.
+// gitignored). Without an upload key, local release builds use the debug key
+// so `flutter run --release` still works in a fresh clone.
 val keystoreProperties = Properties().apply {
     val keystoreFile = rootProject.file("key.properties")
     if (keystoreFile.exists()) {
@@ -19,6 +18,8 @@ val keystoreProperties = Properties().apply {
     }
 }
 val hasUploadKeystore = keystoreProperties.getProperty("storeFile") != null
+// Play CI prepares a bundle for signing on the release workstation.
+val unsignedPlayBundle = providers.gradleProperty("setflowUnsignedPlayBundle").orNull == "true"
 
 // Flutter와 네이티브가 같은 플래그를 읽는다. 일반/Play 빌드에는 설치 SDK를 넣지 않는다.
 val appDistributionUpdates = (project.findProperty("dart-defines") as? String)
@@ -62,10 +63,10 @@ android {
 
     buildTypes {
         release {
-            signingConfig = if (hasUploadKeystore) {
-                signingConfigs.getByName("upload")
-            } else {
-                signingConfigs.getByName("debug")
+            signingConfig = when {
+                unsignedPlayBundle -> null
+                hasUploadKeystore -> signingConfigs.getByName("upload")
+                else -> signingConfigs.getByName("debug")
             }
         }
     }

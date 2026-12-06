@@ -303,8 +303,9 @@ if (!context.mounted) return;
 영어 목록을 읽게 된다("이건 왜 다 영어야"). 본문(왜 바꿨는지)도 한글. 인용은 원문 그대로.
 
 **Android 테스트 배포의 기본은 Google Play 내부 테스트다.** `main`에 앱 코드를 푸시하거나 Actions에서
-`Build Android App Bundle`을 수동으로 실행하면 서명된 AAB를 만든다. 출시는 Play Console에서
-진행한다. 기존 Firebase APK 배포는 수동이다. 절차는 [Play 내부 테스트 안내](docs/android-play-testing.md)를 따른다.
+`Build Android App Bundle`을 수동으로 실행하면 서명 전 AAB를 만든다. Play 업로드 키는 승인된 Windows PC에서만
+사용한다. 그 PC에서 `tool/sign-android-play.ps1`로 AAB에 서명한 뒤 Play Console의 기존 내부 테스트 트랙에
+출시한다. 기존 Firebase APK 배포는 수동이다. 절차는 [Play 내부 테스트 안내](docs/android-play-testing.md)를 따른다.
 
 Firebase로 배포된 빌드는 노션 "셋플로우 배포 기록"에 한 줄씩 남는다. Firebase CI가 태그 직후 자동으로 기록한다.
 

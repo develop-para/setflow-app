@@ -34,36 +34,6 @@ jobs:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
 
-      - name: Verify the Play upload key
-        id: upload_key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
-          PLAY_CERT_SHA256: ${{ vars.PLAY_UPLOAD_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          EXPECTED_SHA256=$(printf '%s' "$PLAY_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
-          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::Set PLAY_UPLOAD_CERT_SHA256 to the Play Console upload key certificate's SHA-256 fingerprint."
-            exit 1
-          fi
-          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_PASSWORD" || -z "$KEY_ALIAS" ]]; then
-            echo "::error::The PLAY_UPLOAD_* signing secrets must all be configured."
-            exit 1
-          fi
-          TEMP_KEYSTORE=$(mktemp "$RUNNER_TEMP/play-upload-key.XXXXXX")
-          trap 'rm -f -- "$TEMP_KEYSTORE"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$TEMP_KEYSTORE"
-          CERTIFICATE=$(keytool -exportcert -keystore "$TEMP_KEYSTORE" \
-            -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
-          if [[ "$CERTIFICATE" != "$EXPECTED_SHA256" ]]; then
-            echo "::error::The keystore certificate does not match the Play Console upload key."
-            exit 1
-          fi
-          echo "sha256=$EXPECTED_SHA256" >> "$GITHUB_OUTPUT"
-
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -85,53 +55,34 @@ jobs:
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
 
-      - name: Restore Play signing files
-        env:
-          KEYSTORE_BASE64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > android/app/play-upload-keystore.jks
-          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=play-upload-keystore.jks\n' \
-            "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
-
-      - name: Build Play App Bundle
+      - name: Build unsigned Play App Bundle
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           BUILD_NUMBER: ${{ steps.version.outputs.number }}
+          ORG_GRADLE_PROJECT_setflowUnsignedPlayBundle: 'true'
         run: |
           flutter build appbundle --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
 
-      - name: Remove temporary signing files
-        if: always()
-        run: rm -f -- android/key.properties android/app/play-upload-keystore.jks
-
-      - name: Verify upload signature
-        env:
-          EXPECTED_SHA256: ${{ steps.upload_key.outputs.sha256 }}
+      - name: Confirm the bundle is unsigned
         run: |
-          set -euo pipefail
-          # jarsigner can exit zero for an unsigned archive or unsigned entries.
-          VERIFY_OUTPUT=$(jarsigner -J-Duser.language=en -J-Duser.country=US -verify "$PLAY_BUNDLE_PATH")
-          if ! grep -Fxq 'jar verified.' <<< "$VERIFY_OUTPUT" || grep -Fiq 'unsigned entries' <<< "$VERIFY_OUTPUT"; then
-            echo "::error::The App Bundle is not fully signed."
-            exit 1
-          fi
-          SIGNER_SHA256=$(keytool -printcert -rfc -jarfile "$PLAY_BUNDLE_PATH" \
-            | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
-          if [[ "$SIGNER_SHA256" != "$EXPECTED_SHA256" ]]; then
-            echo "::error::The App Bundle signer differs from the Play Console upload key."
-            exit 1
-          fi
+          python3 - "$PLAY_BUNDLE_PATH" <<'PY'
+          import sys
+          from zipfile import ZipFile
+
+          with ZipFile(sys.argv[1]) as bundle:
+              if bundle.testzip() is not None:
+                  sys.exit("The Play App Bundle contains a corrupt ZIP entry.")
+              for entry in bundle.namelist():
+                  folder, _, name = entry.upper().rpartition("/")
+                  is_signature = name.startswith("SIG-") or name.endswith((".SF", ".RSA", ".DSA", ".EC"))
+                  if folder == "META-INF" and is_signature:
+                      sys.exit("The Play App Bundle must be unsigned for local signing.")
+          PY
 
       - name: Validate bundle metadata
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           BUILD_NUMBER: ${{ steps.version.outputs.number }}
-          UPLOAD_CERT_SHA256: ${{ steps.upload_key.outputs.sha256 }}
         run: |
           set -euo pipefail
           BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
@@ -174,18 +125,18 @@ jobs:
               sys.exit("The Play App Bundle includes the package-install permission.")
           PY
           {
-            echo "## Play App Bundle $VERSION_NAME ($BUILD_NUMBER)"
+            echo "## Unsigned Play App Bundle $VERSION_NAME ($BUILD_NUMBER)"
             echo ""
             printf 'Package: `com.teampara.setflow`\n'
-            printf 'Upload certificate SHA-256: `%s`\n' "$UPLOAD_CERT_SHA256"
+            printf 'Bundle size: %s bytes\n' "$(stat -c '%s' -- "$PLAY_BUNDLE_PATH")"
             echo ""
-            echo "Download the artifact and upload its AAB to the Play Console internal testing track."
+            echo "Download the artifact and sign its AAB locally with the Play upload key before uploading."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save signed App Bundle
+      - name: Save unsigned App Bundle
         uses: actions/upload-artifact@v7
         with:
-          name: setflow-play-${{ steps.version.outputs.name }}-${{ steps.version.outputs.number }}
+          name: setflow-play-unsigned-${{ steps.version.outputs.name }}-${{ steps.version.outputs.number }}
           path: ${{ env.PLAY_BUNDLE_PATH }}
           if-no-files-found: error
           compression-level: 0

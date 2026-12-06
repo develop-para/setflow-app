@@ -96,7 +96,7 @@ Firebase 배포가 끝나면(태그가 찍힌 뒤) `tool/notion_release_note.dar
 
 ```
 main에 앱 코드 푸시 또는 Build Android App Bundle 수동 실행
-  → 서명된 AAB → Play Console에서 내부 테스트 출시
+  → 서명 전 AAB → 승인된 Windows PC에서 서명 → Play Console에서 내부 테스트 출시
 
 Distribute Android 수동 실행 또는 pwsh tool/distribute-android.ps1
   → 서명된 APK → Firebase 업로드 → dist/N 태그 → 노션 기록
