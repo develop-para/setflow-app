@@ -59,7 +59,7 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           BUILD_NUMBER: ${{ steps.version.outputs.number }}
-          ORG_GRADLE_PROJECT_setflowUnsignedPlayBundle: 'true'
+          ORG_GRADLE_PROJECT_SETFLOW_UNSIGNED_PLAY_BUNDLE: 'true'
         run: |
           flutter build appbundle --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUMBER"
 

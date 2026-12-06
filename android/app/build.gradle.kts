@@ -19,7 +19,8 @@ val keystoreProperties = Properties().apply {
 }
 val hasUploadKeystore = keystoreProperties.getProperty("storeFile") != null
 // Play CI prepares a bundle for signing on the release workstation.
-val unsignedPlayBundle = providers.gradleProperty("setflowUnsignedPlayBundle").orNull == "true"
+// Dart uppercases environment variable names on Windows.
+val unsignedPlayBundle = providers.gradleProperty("SETFLOW_UNSIGNED_PLAY_BUNDLE").orNull == "true"
 
 // Flutter와 네이티브가 같은 플래그를 읽는다. 일반/Play 빌드에는 설치 SDK를 넣지 않는다.
 val appDistributionUpdates = (project.findProperty("dart-defines") as? String)
