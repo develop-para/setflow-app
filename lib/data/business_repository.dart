@@ -54,6 +54,11 @@ enum BusinessConsultationStatus {
 
   final String databaseValue;
 
+  bool get isOpen => switch (this) {
+    pending || assigned || answered || replied => true,
+    cancelled || unknown => false,
+  };
+
   bool get canCancel =>
       this == BusinessConsultationStatus.pending ||
       this == BusinessConsultationStatus.assigned;

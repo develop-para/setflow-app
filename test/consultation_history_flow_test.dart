@@ -10,7 +10,7 @@ const _trainerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 void main() {
   testWidgets(
-    'coaching exposes one new request action and separates active from history',
+    'coaching keeps reply threads active and cancellations in history',
     (tester) async {
       final consultations = [
         _consultation(
@@ -30,6 +30,14 @@ void main() {
           status: BusinessConsultationStatus.replied,
           withAnswer: true,
         ),
+        _consultation(
+          id: 'cancelled-consultation',
+          status: BusinessConsultationStatus.cancelled,
+        ),
+        _consultation(
+          id: 'unknown-consultation',
+          status: BusinessConsultationStatus.unknown,
+        ),
       ];
       final state = AppState(
         businessRepository: _ConsultationRepository(consultations),
@@ -43,11 +51,7 @@ void main() {
         find.byKey(const ValueKey('coaching-new-consultation-primary')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('coaching-consultation-history')),
-        findsOneWidget,
-      );
-      expect(find.text('진행 중 상담 2건'), findsOneWidget);
+      expect(find.text('진행 중 상담 4건'), findsOneWidget);
       expect(
         find.byKey(
           const ValueKey('coaching-active-consultation-pending-consultation'),
@@ -60,29 +64,42 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
-        find.byKey(
-          const ValueKey('coaching-active-consultation-answered-consultation'),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.byKey(
-          const ValueKey('coaching-active-consultation-replied-consultation'),
-        ),
-        findsNothing,
-      );
+      final scrollable = find.byType(Scrollable);
+      for (final status in ['answered', 'replied']) {
+        final row = find.byKey(
+          ValueKey('coaching-active-consultation-$status-consultation'),
+        );
+        await tester.scrollUntilVisible(row, 160, scrollable: scrollable);
+        expect(
+          find.descendant(of: row, matching: find.text('답변 도착')),
+          findsOneWidget,
+        );
+      }
 
-      await tester.tap(
-        find.byKey(const ValueKey('coaching-consultation-history')),
+      final history = find.byKey(
+        const ValueKey('coaching-consultation-history'),
       );
+      await tester.scrollUntilVisible(history, 160, scrollable: scrollable);
+      expect(
+        find.byKey(const ValueKey('coaching-unknown-status-notice')),
+        findsOneWidget,
+      );
+      for (final status in ['cancelled', 'unknown']) {
+        expect(
+          find.byKey(
+            ValueKey('coaching-active-consultation-$status-consultation'),
+          ),
+          findsNothing,
+        );
+      }
+      await tester.tap(history);
       await tester.pumpAndSettle();
 
       expect(
         find.byKey(const ValueKey('consultation-history-list')),
         findsOneWidget,
       );
-      expect(find.text('답변이 완료된 상담 2건'), findsOneWidget);
+      expect(find.text('과거 상담 3건'), findsOneWidget);
       expect(
         find.byKey(
           const ValueKey('consultation-history-item-answered-consultation'),
@@ -97,6 +114,12 @@ void main() {
       );
       expect(
         find.byKey(
+          const ValueKey('consultation-history-item-cancelled-consultation'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
           const ValueKey('consultation-history-item-pending-consultation'),
         ),
         findsNothing,
@@ -104,6 +127,12 @@ void main() {
       expect(
         find.byKey(
           const ValueKey('consultation-history-item-assigned-consultation'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.byKey(
+          const ValueKey('consultation-history-item-unknown-consultation'),
         ),
         findsNothing,
       );

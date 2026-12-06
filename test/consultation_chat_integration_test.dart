@@ -178,6 +178,137 @@ void main() {
     expect(find.byType(ConsultationChatScreen), findsOneWidget);
   });
 
+  testWidgets('opening and reselecting coaching refreshes consultations', (
+    tester,
+  ) async {
+    final repository = _ChatRepository()..omitListCache = true;
+    final state = AppState(businessRepository: repository);
+    addTearDown(state.dispose);
+    await state.initialize();
+    expect(state.memberConsultations, isEmpty);
+    final initialCalls = repository.listCalls;
+    repository.omitListCache = false;
+
+    final active = ValueNotifier(true);
+    addTearDown(active.dispose);
+    await _pump(
+      tester,
+      state,
+      ValueListenableBuilder<bool>(
+        valueListenable: active,
+        builder: (_, isActive, _) => CoachingScreen(isActive: isActive),
+      ),
+    );
+    final row = find.byKey(
+      const ValueKey('coaching-active-consultation-$_consultationId'),
+    );
+    await tester.scrollUntilVisible(row, 180);
+    expect(repository.listCalls, initialCalls + 1);
+    expect(
+      find.descendant(of: row, matching: find.text('답변 도착')),
+      findsOneWidget,
+    );
+
+    active.value = false;
+    await tester.pump();
+    repository.statusOverride = BusinessConsultationStatus.assigned;
+    expect(repository.listCalls, initialCalls + 1);
+    active.value = true;
+    await tester.pumpAndSettle();
+    expect(repository.listCalls, initialCalls + 2);
+    expect(
+      state.memberConsultations.single.status,
+      BusinessConsultationStatus.assigned,
+    );
+
+    final update = Completer<List<BusinessConsultation>>();
+    repository.nextList = update;
+    final refresh = find.byKey(const ValueKey('coaching-consultation-refresh'));
+    await tester.tap(refresh);
+    await tester.pump();
+    expect(repository.listCalls, initialCalls + 3);
+    expect(tester.widget<IconButton>(refresh).onPressed, isNull);
+    active.value = false;
+    await tester.pump();
+    active.value = true;
+    await tester.pump();
+    expect(repository.listCalls, initialCalls + 3);
+
+    repository.statusOverride = BusinessConsultationStatus.replied;
+    update.complete([repository.consultation]);
+    await tester.pumpAndSettle();
+    expect(
+      state.memberConsultations.single.status,
+      BusinessConsultationStatus.replied,
+    );
+    expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
+  });
+
+  testWidgets(
+    'a new reply stays in active consultations and accepts follow-up',
+    (tester) async {
+      final updates = StreamController<BusinessConsultation>.broadcast();
+      addTearDown(updates.close);
+      final repository = _ChatRepository()
+        ..statusOverride = BusinessConsultationStatus.pending
+        ..includeAnswer = false
+        ..updates = updates.stream;
+      final state = AppState(businessRepository: repository);
+      addTearDown(state.dispose);
+      await state.initialize();
+      await _pump(tester, state, const CoachingScreen());
+
+      final row = find.byKey(
+        const ValueKey('coaching-active-consultation-$_consultationId'),
+      );
+      await tester.scrollUntilVisible(row, 180);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(ConsultationChatScreen), findsOneWidget);
+      expect(find.byKey(_cancel), findsOneWidget);
+
+      repository
+        ..statusOverride = BusinessConsultationStatus.replied
+        ..includeAnswer = true;
+      updates.add(repository.consultation);
+      await tester.pumpAndSettle();
+      expect(find.text('예전 답변'), findsOneWidget);
+      expect(find.byKey(_cancel), findsNothing);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(row, 180);
+      expect(
+        find.descendant(of: row, matching: find.text('답변 도착')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('예전 답변')),
+        findsOneWidget,
+      );
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(ConsultationChatScreen), findsOneWidget);
+      expect(find.byKey(_cancel), findsNothing);
+
+      const followUp = '다음 운동도 같은 무게로 할까요?';
+      await tester.enterText(
+        find.byKey(const ValueKey('consultation-chat-draft')),
+        followUp,
+      );
+      await tester.pump();
+      final send = find.byKey(const ValueKey('consultation-chat-send'));
+      expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(repository.sent.single.consultationId, _consultationId);
+      expect(repository.sent.single.text, followUp);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   for (final status in [
     BusinessConsultationStatus.pending,
     BusinessConsultationStatus.assigned,
@@ -381,17 +512,20 @@ class _ChatRepository extends Fake
   _ChatRepository({this.role = UserRole.member});
 
   final UserRole role;
+  bool includeAnswer = true;
   bool includeFollowUp = false;
   bool omitListCache = false;
   bool revoked = false;
   int revokeCalls = 0;
   int assignCalls = 0;
   int loadCalls = 0;
+  int listCalls = 0;
   String? assignedTrainerId;
   BusinessConsultationStatus? statusOverride;
   Completer<List<BusinessConsultation>>? nextList;
   Stream<BusinessConsultation>? updates;
   final cancelledIds = <String>[];
+  final sent = <SendConsultationMessageInput>[];
   Object? cancelError;
 
   BusinessConsultation get consultation => BusinessConsultation(
@@ -426,14 +560,15 @@ class _ChatRepository extends Fake
     ),
     recommendationProfileShareRevokedAt: revoked ? DateTime.now() : null,
     messages: [
-      BusinessConsultationMessage(
-        id: 'initial-answer',
-        consultationId: _consultationId,
-        sender: BusinessMessageSender.trainer,
-        senderId: 'trainer-user',
-        text: '예전 답변',
-        createdAt: DateTime.utc(2026, 9, 26),
-      ),
+      if (includeAnswer)
+        BusinessConsultationMessage(
+          id: 'initial-answer',
+          consultationId: _consultationId,
+          sender: BusinessMessageSender.trainer,
+          senderId: 'trainer-user',
+          text: '예전 답변',
+          createdAt: DateTime.utc(2026, 9, 26),
+        ),
       if (includeFollowUp)
         BusinessConsultationMessage(
           id: 'follow-up',
@@ -490,6 +625,7 @@ class _ChatRepository extends Fake
 
   @override
   Future<List<BusinessConsultation>> listMyConsultations() async {
+    listCalls++;
     final queued = nextList;
     nextList = null;
     if (queued != null) return queued.future;
@@ -548,7 +684,10 @@ class _ChatRepository extends Fake
   @override
   Future<BusinessConsultation> sendConsultationMessage(
     SendConsultationMessageInput input,
-  ) async => consultation;
+  ) async {
+    sent.add(input);
+    return consultation;
+  }
 
   @override
   Future<void> revokeRecommendationProfileShare(String id) async {

@@ -422,7 +422,9 @@ class _MemberShellState extends State<MemberShell> {
         ),
         MemberDestination.dashboard => const DashboardScreen(),
         MemberDestination.body => const BodyCompositionScreen(),
-        MemberDestination.coaching => const CoachingScreen(),
+        MemberDestination.coaching => CoachingScreen(
+          isActive: index == MemberDestination.coaching.index,
+        ),
         MemberDestination.membership => const MemberMembershipScreen(),
         MemberDestination.settings => const SettingsScreen(),
         _ => const SizedBox.shrink(),
@@ -4328,8 +4330,39 @@ class _CachedCloudDataNotice extends StatelessWidget {
   }
 }
 
-class CoachingScreen extends StatelessWidget {
-  const CoachingScreen({super.key});
+class CoachingScreen extends StatefulWidget {
+  const CoachingScreen({this.isActive = true, super.key});
+
+  final bool isActive;
+
+  @override
+  State<CoachingScreen> createState() => _CoachingScreenState();
+}
+
+class _CoachingScreenState extends State<CoachingScreen> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isActive) _refreshOnEntry();
+  }
+
+  @override
+  void didUpdateWidget(covariant CoachingScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _refreshOnEntry();
+  }
+
+  void _refreshOnEntry() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isActive) return;
+      final state = AppScope.of(context);
+      if (state.usesLiveBusinessData &&
+          state.role == UserRole.member &&
+          Auth.instance.hasAuthenticatedUser) {
+        unawaited(_refresh(showError: false));
+      }
+    });
+  }
 
   Future<void> _newConsult(BuildContext context) async {
     if (!await requireSignIn(context, reason: AuthReason.coaching)) return;
@@ -4342,16 +4375,17 @@ class CoachingScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _refresh(BuildContext context) async {
+  Future<void> _refresh({bool showError = true}) async {
     final state = AppScope.of(context);
     try {
       if (state.usesLiveBusinessData) {
+        if (state.memberConsultationsLoading) return;
         await state.refreshMemberConsultations();
       } else {
         await state.refreshBusinessDashboard(state.role);
       }
     } catch (_) {
-      if (context.mounted) {
+      if (mounted && showError) {
         AppSnackbar.error(context, '상담 내역을 불러오지 못했어요.');
       }
     }
@@ -4367,6 +4401,11 @@ class CoachingScreen extends StatelessWidget {
       );
     }
     final activeConsultations = _activeMemberConsultations(state);
+    final hasNoConsultations =
+        state.usesLiveBusinessData && state.memberConsultations.isEmpty;
+    final isLoading = hasNoConsultations && state.memberConsultationsLoading;
+    final loadFailed =
+        hasNoConsultations && state.memberConsultationsError != null;
     final unknownStatusCount = state.usesLiveBusinessData
         ? state.memberConsultations
               .where(
@@ -4375,7 +4414,20 @@ class CoachingScreen extends StatelessWidget {
               .length
         : 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('코칭')),
+      appBar: AppBar(
+        title: const Text('코칭'),
+        actions: [
+          if (state.usesLiveBusinessData &&
+              state.role == UserRole.member &&
+              Auth.instance.hasAuthenticatedUser)
+            IconButton(
+              key: const ValueKey('coaching-consultation-refresh'),
+              tooltip: '상담 새로고침',
+              onPressed: state.memberConsultationsLoading ? null : _refresh,
+              icon: const Icon(SetflowIcons.refresh),
+            ),
+        ],
+      ),
       body: ListView(
         padding: SetflowInsets.pageList,
         children: [
@@ -4397,24 +4449,24 @@ class CoachingScreen extends StatelessWidget {
             onPressed: () => _newConsult(context),
           ),
           const SizedBox(height: SetflowSpacing.xxl),
-          SectionTitle('진행 중 상담 ${activeConsultations.length}건'),
+          SectionTitle(
+            isLoading || loadFailed
+                ? '진행 중 상담'
+                : '진행 중 상담 ${activeConsultations.length}건',
+          ),
           const SizedBox(height: SetflowSpacing.sm2),
-          if (state.usesLiveBusinessData &&
-              state.memberConsultationsLoading &&
-              state.memberConsultations.isEmpty)
+          if (isLoading)
             const LoadingState(
               key: ValueKey('coaching-active-loading'),
               message: '진행 중인 상담을 불러오고 있어요',
               itemCount: 2,
               compact: true,
             )
-          else if (state.usesLiveBusinessData &&
-              state.memberConsultationsError != null &&
-              state.memberConsultations.isEmpty)
+          else if (loadFailed)
             ErrorState(
               key: const ValueKey('coaching-active-error'),
               message: '진행 중인 상담을 확인하지 못했어요.',
-              onRetry: () => _refresh(context),
+              onRetry: _refresh,
             )
           else if (activeConsultations.isEmpty)
             const EmptyState(
@@ -4518,7 +4570,7 @@ class CoachingScreen extends StatelessWidget {
                   TextButton(
                     onPressed: state.memberConsultationsLoading
                         ? null
-                        : () => _refresh(context),
+                        : _refresh,
                     child: const Text('재시도'),
                   ),
                 ],
@@ -4873,12 +4925,9 @@ class _MemberConsultationBadge extends StatelessWidget {
         '담당 배정',
         context.setflowColors.blue,
       ),
-      BusinessConsultationStatus.answered => (
-        '답변 완료',
-        context.setflowColors.success,
-      ),
+      BusinessConsultationStatus.answered ||
       BusinessConsultationStatus.replied => (
-        '상담 완료',
+        '답변 도착',
         context.setflowColors.success,
       ),
       BusinessConsultationStatus.cancelled => (
@@ -4936,7 +4985,7 @@ List<_MemberConsultationEntry> _activeMemberConsultations(AppState state) {
         .toList(growable: false);
   }
   return state.memberConsultations
-      .where((item) => item.status.canCancel)
+      .where((item) => item.status.isOpen)
       .map(_memberConsultationEntry)
       .toList(growable: false);
 }
